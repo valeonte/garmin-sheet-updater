@@ -1,4 +1,4 @@
-"""Unit tests for Garmin metric probing, summarization, reporting, and API contracts."""
+"""Unit tests for Garmin Personal API metric probing, reporting, and API contracts."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from garminconnect import Garmin
+from garmin_personal_api import GarminPersonalApiClient
 
 from garmin_sheet_updater.explorer import (
     AVAILABLE_CATEGORIES,
@@ -26,8 +26,8 @@ from garmin_sheet_updater.explorer import (
 )
 
 
-def test_all_builtin_probes_match_installed_garminconnect_signatures() -> None:
-    """Contract test: every probe method and argument shape must exist on `Garmin`."""
+def test_all_builtin_probes_match_installed_personal_api_client_signatures() -> None:
+    """Contract test: every probe method and arg shape must exist on `GarminPersonalApiClient`."""
     sample_date = date(2026, 12, 22)
     seen_names: set[str] = set()
 
@@ -35,12 +35,11 @@ def test_all_builtin_probes_match_installed_garminconnect_signatures() -> None:
         assert probe.name not in seen_names, f"Duplicate probe name: {probe.name}"
         seen_names.add(probe.name)
 
-        fn = getattr(Garmin, probe.method, None)
-        assert callable(fn), f"Garmin.{probe.method} does not exist"
+        fn = getattr(GarminPersonalApiClient, probe.method, None)
+        assert callable(fn), f"GarminPersonalApiClient.{probe.method} does not exist"
 
         args, kwargs = probe.args_builder(sample_date)
         sig = inspect.signature(fn)
-        # Passing a dummy `self` validates positional/keyword arg compatibility.
         sig.bind(object(), *args, **kwargs)
 
 
@@ -121,8 +120,8 @@ def test_select_probes_filtering_and_validation() -> None:
     assert sleep_probes
     assert all(p.category == "sleep" for p in sleep_probes)
 
-    specific = select_probes(probe_names=["user_summary", "hrv_data"])
-    assert [p.name for p in specific] == ["user_summary", "hrv_data"]
+    specific = select_probes(probe_names=["daily_summaries", "daily_hrv"])
+    assert [p.name for p in specific] == ["daily_summaries", "daily_hrv"]
 
     with pytest.raises(ValueError, match="Unknown categories"):
         select_probes(categories=["nonexistent"])
@@ -137,29 +136,29 @@ def test_run_probe_handles_ok_empty_missing_and_exception() -> None:
     target = date(2026, 12, 22)
 
     class FakeClient:
-        def get_user_summary(self, cdate: str) -> dict[str, Any]:
-            return {"calendarDate": cdate, "totalSteps": 9100}
+        def get_daily_summaries(self, start_date: date, end_date: date) -> dict[str, Any]:
+            return {"data": [{"calendarDate": start_date.isoformat(), "totalSteps": 9100}]}
 
-        def get_naps(self, cdate: str) -> list[dict[str, Any]]:
+        def get_daily_food_logs(self, calendar_date: date) -> list[dict[str, Any]]:
             return []
 
-        def get_hill_score(self, cdate: str) -> dict[str, Any]:
+        def get_daily_vo2_max(self, start_date: date, end_date: date) -> dict[str, Any]:
             raise RuntimeError("unsupported device")
 
     client = FakeClient()
 
-    ok_probe = select_probes(probe_names=["user_summary"])[0]
+    ok_probe = select_probes(probe_names=["daily_summaries"])[0]
     ok_res = run_probe(client, ok_probe, target)
     assert ok_res.status == "ok"
-    assert ok_res.data["totalSteps"] == 9100
+    assert ok_res.data["data"][0]["totalSteps"] == 9100
     assert ok_res.to_summary_dict()["status"] == "ok"
     assert "error" not in ok_res.to_summary_dict()
 
-    empty_probe = select_probes(probe_names=["naps"])[0]
+    empty_probe = select_probes(probe_names=["daily_food_logs"])[0]
     empty_res = run_probe(client, empty_probe, target)
     assert empty_res.status == "empty"
 
-    error_probe = select_probes(probe_names=["hill_score"])[0]
+    error_probe = select_probes(probe_names=["daily_vo2_max"])[0]
     err_res = run_probe(client, error_probe, target)
     assert err_res.status == "error"
     assert err_res.error == "RuntimeError: unsupported device"
@@ -170,7 +169,7 @@ def test_run_probe_handles_ok_empty_missing_and_exception() -> None:
         category="daily",
         method="get_does_not_exist",
         description="missing method",
-        args_builder=lambda d: ((d.isoformat(),), {}),
+        args_builder=lambda d: ((d,), {}),
     )
     missing_res = run_probe(client, missing_probe, target)
     assert missing_res.status == "error"
@@ -181,30 +180,32 @@ def test_explore_metrics_report_and_snapshot(tmp_path: Path) -> None:
     target = date(2026, 12, 22)
 
     class FakeClient:
-        def get_sleep_data(self, cdate: str) -> dict[str, Any]:
+        def get_daily_sleep(self, calendar_date: date) -> dict[str, Any]:
             return {"dailySleepDTO": {"sleepTimeSeconds": 28800}}
 
-        def get_naps(self, cdate: str) -> list[dict[str, Any]]:
+        def get_daily_sleep_summaries(self, start_date: date, end_date: date) -> list[Any]:
             return []
 
-        def get_hrv_data(self, cdate: str) -> dict[str, Any]:
+        def get_daily_hrv(self, calendar_date: date) -> dict[str, Any]:
             raise ValueError("unavailable")
 
+        def get_daily_hrv_summaries(self, start_date: date, end_date: date) -> list[Any]:
+            return []
+
     results = explore_metrics(FakeClient(), target, categories=["sleep"])
-    assert len(results) == 3
+    assert len(results) == 4
 
     report = format_report(results, target_date=target)
     assert "2026-12-22" in report
-    assert "1 ok | 1 empty | 1 error" in report
+    assert "1 ok | 2 empty | 1 error" in report
     assert "[SLEEP]" in report
     assert "ValueError: unavailable" in report
 
-    # Also test list/scalar inline formatting branches directly.
     extra_results = [
         ProbeResult(
             name="activities",
             category="activities",
-            method="get_activities",
+            method="search_activities",
             status="ok",
             summary={"type": "list", "count": 2, "first_item_sample": {"name": "Run"}},
         ),
@@ -217,7 +218,7 @@ def test_explore_metrics_report_and_snapshot(tmp_path: Path) -> None:
         ),
         ProbeResult(
             name="scalar",
-            category="device",
+            category="profile",
             method="get_scalar",
             status="ok",
             summary={"type": "str", "value": "UTC"},
@@ -232,5 +233,5 @@ def test_explore_metrics_report_and_snapshot(tmp_path: Path) -> None:
     save_raw_snapshot(results, snapshot_path, target_date=target)
     saved = json.loads(snapshot_path.read_text(encoding="utf-8"))
     assert saved["target_date"] == "2026-12-22"
-    assert len(saved["results"]) == 3
+    assert len(saved["results"]) == 4
     assert saved["results"][0]["data"] == {"dailySleepDTO": {"sleepTimeSeconds": 28800}}

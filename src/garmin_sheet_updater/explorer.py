@@ -1,4 +1,4 @@
-"""Exploratory probing of Garmin Connect endpoints and payload summarization."""
+"""Exploratory probing of Garmin Connect Personal API endpoints and payload summarization."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ ArgsBuilder = Callable[[date], tuple[tuple[Any, ...], dict[str, Any]]]
 
 @dataclass(frozen=True, slots=True)
 class MetricProbe:
-    """Definition of a single Garmin Connect read-only metric probe."""
+    """Definition of a single Garmin Personal API read-only metric probe."""
 
     name: str
     category: str
@@ -51,269 +51,198 @@ class ProbeResult:
 
 
 def _day_arg(target_date: date) -> tuple[tuple[Any, ...], dict[str, Any]]:
-    return ((target_date.isoformat(),), {})
+    return ((target_date,), {})
 
 
 def _day_range_args(target_date: date) -> tuple[tuple[Any, ...], dict[str, Any]]:
-    iso = target_date.isoformat()
-    return ((iso, iso), {})
+    return ((target_date, target_date), {})
 
 
 def _no_args(_target_date: date) -> tuple[tuple[Any, ...], dict[str, Any]]:
     return ((), {})
 
 
+def _activities_for_day_args(target_date: date) -> tuple[tuple[Any, ...], dict[str, Any]]:
+    return ((), {"start": 0, "limit": 20, "start_date": target_date, "end_date": target_date})
+
+
 def _recent_activities_args(_target_date: date) -> tuple[tuple[Any, ...], dict[str, Any]]:
     return ((), {"start": 0, "limit": 10})
-
-
-def _latest_lactate_args(_target_date: date) -> tuple[tuple[Any, ...], dict[str, Any]]:
-    return ((), {"latest": True})
 
 
 METRIC_PROBES: tuple[MetricProbe, ...] = (
     # Daily health & wellness
     MetricProbe(
-        name="user_summary",
+        name="daily_summaries",
         category="daily",
-        method="get_user_summary",
+        method="get_daily_summaries",
         description="Daily steps, calories, distance, floors, stress, HR, and body battery totals",
+        args_builder=_day_range_args,
+    ),
+    MetricProbe(
+        name="daily_steps",
+        category="daily",
+        method="get_daily_steps",
+        description="Daily step counts and step goals",
+        args_builder=_day_range_args,
+    ),
+    MetricProbe(
+        name="daily_heart_rate",
+        category="daily",
+        method="get_daily_heart_rate",
+        description="All-day heart rate curve, resting HR, and min/max HR",
         args_builder=_day_arg,
     ),
     MetricProbe(
-        name="stats_and_body",
+        name="daily_stress",
         category="daily",
-        method="get_stats_and_body",
-        description="Combined daily activity summary and body composition snapshot",
+        method="get_daily_stress",
+        description="Daily stress statistics and averages",
+        args_builder=_day_range_args,
+    ),
+    MetricProbe(
+        name="daily_body_battery",
+        category="daily",
+        method="get_daily_body_battery",
+        description="Body Battery charged/drained values and daily report",
+        args_builder=_day_range_args,
+    ),
+    MetricProbe(
+        name="daily_spo2",
+        category="daily",
+        method="get_daily_spo2",
+        description="Blood oxygen saturation (SpO2) and acclimation readings",
         args_builder=_day_arg,
     ),
     MetricProbe(
-        name="heart_rates",
+        name="daily_hydration",
         category="daily",
-        method="get_heart_rates",
-        description="All-day heart rate curve, resting HR, min/max HR",
+        method="get_daily_hydration",
+        description="Daily fluid intake, hydration goal, and sweat loss",
+        args_builder=_day_range_args,
+    ),
+    MetricProbe(
+        name="daily_food_logs",
+        category="daily",
+        method="get_daily_food_logs",
+        description="Nutrition food logs recorded for the date",
         args_builder=_day_arg,
     ),
     MetricProbe(
-        name="rhr_day",
+        name="wellness_activity_summaries",
         category="daily",
-        method="get_rhr_day",
-        description="Resting heart rate summary for the day",
-        args_builder=_day_arg,
-    ),
-    MetricProbe(
-        name="steps_data",
-        category="daily",
-        method="get_steps_data",
-        description="Intraday step intervals and activity levels",
-        args_builder=_day_arg,
-    ),
-    MetricProbe(
-        name="floors",
-        category="daily",
-        method="get_floors",
-        description="Floors climbed and descended",
-        args_builder=_day_arg,
-    ),
-    MetricProbe(
-        name="stress_data",
-        category="daily",
-        method="get_stress_data",
-        description="All-day stress levels and averages",
-        args_builder=_day_arg,
-    ),
-    MetricProbe(
-        name="body_battery",
-        category="daily",
-        method="get_body_battery",
-        description="Body Battery charged/drained values and timeline",
-        args_builder=_day_arg,
-    ),
-    MetricProbe(
-        name="body_battery_events",
-        category="daily",
-        method="get_body_battery_events",
-        description="Events impacting Body Battery (sleep, naps, activities, stress)",
-        args_builder=_day_arg,
-    ),
-    MetricProbe(
-        name="respiration_data",
-        category="daily",
-        method="get_respiration_data",
-        description="Waking and sleeping respiration rates",
-        args_builder=_day_arg,
-    ),
-    MetricProbe(
-        name="spo2_data",
-        category="daily",
-        method="get_spo2_data",
-        description="Blood oxygen saturation (SpO2) readings",
-        args_builder=_day_arg,
-    ),
-    MetricProbe(
-        name="intensity_minutes",
-        category="daily",
-        method="get_intensity_minutes_data",
-        description="Moderate and vigorous intensity minutes",
-        args_builder=_day_arg,
-    ),
-    MetricProbe(
-        name="hydration",
-        category="daily",
-        method="get_hydration_data",
-        description="Daily fluid intake, goal, and sweat loss",
-        args_builder=_day_arg,
+        method="get_wellness_activity_summaries",
+        description="Wellness activity summaries for the date",
+        args_builder=_day_range_args,
     ),
     # Sleep & recovery
     MetricProbe(
-        name="sleep_data",
+        name="daily_sleep",
         category="sleep",
-        method="get_sleep_data",
-        description="Sleep score, duration, stages (deep/light/REM/awake), and SpO2/respiration",
+        method="get_daily_sleep",
+        description="Sleep score, duration, stages (deep/light/REM/awake), and respiration",
         args_builder=_day_arg,
     ),
     MetricProbe(
-        name="naps",
+        name="daily_sleep_summaries",
         category="sleep",
-        method="get_naps",
-        description="Recorded naps for the day",
-        args_builder=_day_arg,
+        method="get_daily_sleep_summaries",
+        description="Daily sleep summary rollup",
+        args_builder=_day_range_args,
     ),
     MetricProbe(
-        name="hrv_data",
+        name="daily_hrv",
         category="sleep",
-        method="get_hrv_data",
-        description="Overnight heart rate variability (HRV), baseline, and status",
-        args_builder=_day_arg,
-    ),
-    # Training & performance
-    MetricProbe(
-        name="training_readiness",
-        category="training",
-        method="get_training_readiness",
-        description="Training readiness score and contributing factors",
+        method="get_daily_hrv",
+        description="Overnight heart rate variability (HRV) summary and readings",
         args_builder=_day_arg,
     ),
     MetricProbe(
-        name="morning_training_readiness",
-        category="training",
-        method="get_morning_training_readiness",
-        description="Morning training readiness snapshot",
-        args_builder=_day_arg,
+        name="daily_hrv_summaries",
+        category="sleep",
+        method="get_daily_hrv_summaries",
+        description="Daily HRV summary statistics",
+        args_builder=_day_range_args,
     ),
+    # Fitness & performance
     MetricProbe(
-        name="training_status",
-        category="training",
-        method="get_training_status",
-        description="Training status, acute/chronic load, VO2 max trends",
-        args_builder=_day_arg,
-    ),
-    MetricProbe(
-        name="max_metrics",
-        category="training",
-        method="get_max_metrics",
-        description="VO2 max and fitness age metrics",
-        args_builder=_day_arg,
-    ),
-    MetricProbe(
-        name="race_predictions",
-        category="training",
-        method="get_race_predictions",
-        description="Predicted 5K, 10K, half marathon, and marathon times",
-        args_builder=_no_args,
-    ),
-    MetricProbe(
-        name="endurance_score",
-        category="training",
-        method="get_endurance_score",
-        description="Endurance score and classification",
-        args_builder=_day_arg,
-    ),
-    MetricProbe(
-        name="hill_score",
-        category="training",
-        method="get_hill_score",
-        description="Hill climbing endurance and strength score",
-        args_builder=_day_arg,
+        name="daily_vo2_max",
+        category="fitness",
+        method="get_daily_vo2_max",
+        description="Daily VO2 Max metrics across sports",
+        args_builder=_day_range_args,
     ),
     MetricProbe(
         name="fitness_age",
-        category="training",
-        method="get_fitnessage_data",
+        category="fitness",
+        method="get_fitness_age",
         description="Garmin Fitness Age and contributing metrics",
         args_builder=_day_arg,
     ),
     MetricProbe(
-        name="lactate_threshold",
-        category="training",
-        method="get_lactate_threshold",
-        description="Latest lactate threshold pace, HR, and power",
-        args_builder=_latest_lactate_args,
+        name="heart_rate_zones",
+        category="fitness",
+        method="get_heart_rate_zones",
+        description="Configured heart rate training zones",
+        args_builder=_no_args,
     ),
-    # Body composition & vitals
+    # Body & health
     MetricProbe(
-        name="body_composition",
+        name="weight_measurements",
         category="body",
-        method="get_body_composition",
-        description="Weight, BMI, body fat, muscle mass, bone mass, and hydration %",
+        method="get_weight_measurements",
+        description="Weight and body composition measurements",
+        args_builder=_day_range_args,
+    ),
+    MetricProbe(
+        name="effective_weight_goals",
+        category="body",
+        method="get_effective_weight_goals",
+        description="Active weight goals for the date",
+        args_builder=_day_range_args,
+    ),
+    MetricProbe(
+        name="menstrual_cycle_summary",
+        category="body",
+        method="get_menstrual_cycle_summary",
+        description="Menstrual cycle summary for the date",
         args_builder=_day_arg,
     ),
     MetricProbe(
-        name="daily_weigh_ins",
+        name="menstrual_cycle_day_view",
         category="body",
-        method="get_daily_weigh_ins",
-        description="Individual weigh-in entries for the date",
-        args_builder=_day_arg,
+        method="get_menstrual_cycle_day_view",
+        description="Menstrual cycle day view for the date",
+        args_builder=_day_range_args,
     ),
-    MetricProbe(
-        name="latest_weight",
-        category="body",
-        method="get_latest_weight",
-        description="Most recent weight entry up to the date",
-        args_builder=_day_arg,
-    ),
-    MetricProbe(
-        name="blood_pressure",
-        category="body",
-        method="get_blood_pressure_day",
-        description="Blood pressure measurements for the date",
-        args_builder=_day_arg,
-    ),
-    # Activities & records
+    # Activities
     MetricProbe(
         name="activities_by_date",
         category="activities",
-        method="get_activities_by_date",
+        method="search_activities",
         description="Activities recorded on the target date",
-        args_builder=_day_range_args,
+        args_builder=_activities_for_day_args,
     ),
     MetricProbe(
         name="recent_activities",
         category="activities",
-        method="get_activities",
+        method="search_activities",
         description="10 most recent activities with summary telemetry",
         args_builder=_recent_activities_args,
     ),
     MetricProbe(
-        name="personal_records",
+        name="activity_types",
         category="activities",
-        method="get_personal_record",
-        description="Personal records across running, cycling, and steps",
+        method="get_activity_types",
+        description="Reference catalog of Garmin activity types and subtypes",
         args_builder=_no_args,
     ),
-    # Devices & profile
+    # Profile
     MetricProbe(
-        name="devices",
-        category="device",
-        method="get_devices",
-        description="Registered Garmin devices and metadata",
-        args_builder=_no_args,
-    ),
-    MetricProbe(
-        name="user_profile",
-        category="device",
-        method="get_user_profile",
-        description="User profile settings, measurement units, and zones",
+        name="user_profile_settings",
+        category="profile",
+        method="get_user_profile_settings",
+        description="User profile settings, measurement units, and preferences",
         args_builder=_no_args,
     ),
 )
@@ -472,7 +401,7 @@ def format_report(results: Sequence[ProbeResult], *, target_date: date) -> str:
     error_count = sum(1 for r in results if r.status == "error")
 
     lines = [
-        f"Garmin Connect Metric Exploration — {target_date.isoformat()}",
+        f"Garmin Personal API Metric Exploration — {target_date.isoformat()}",
         f"Probes: {len(results)} total | {ok_count} ok | {empty_count} empty | {error_count} error",
         "",
     ]

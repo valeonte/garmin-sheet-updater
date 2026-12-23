@@ -1,4 +1,4 @@
-"""Command-line interface for exploring available Garmin Connect metrics."""
+"""Command-line interface for exploring Garmin Connect Personal API metrics."""
 
 from __future__ import annotations
 
@@ -35,13 +35,13 @@ def build_parser() -> argparse.ArgumentParser:
     """Build the top-level CLI argument parser."""
     parser = argparse.ArgumentParser(
         prog="garmin-explore",
-        description="Explore available Garmin Connect metrics before configuring sheet sync.",
+        description="Explore available Garmin Connect Personal API metrics before sheet sync.",
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     list_probes_parser = subparsers.add_parser(
         "list-probes",
-        help="List built-in metric probes without logging into Garmin Connect.",
+        help="List built-in metric probes without calling the Garmin Personal API.",
     )
     list_probes_parser.add_argument(
         "--category",
@@ -52,7 +52,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     list_methods_parser = subparsers.add_parser(
         "list-methods",
-        help="List all get_* methods exposed by the installed garminconnect library.",
+        help="List all get_*/search_* methods exposed by GarminPersonalApiClient.",
     )
     list_methods_parser.add_argument(
         "--filter",
@@ -63,7 +63,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     explore_parser = subparsers.add_parser(
         "explore",
-        help="Authenticate with Garmin Connect and probe metrics for a given date.",
+        help="Authenticate with a Personal API key and probe metrics for a given date.",
     )
     explore_parser.add_argument(
         "--date",
@@ -100,12 +100,18 @@ def build_parser() -> argparse.ArgumentParser:
         "--env-file",
         type=Path,
         default=None,
-        help="Path to a .env file with Garmin credentials/tokenstore settings.",
+        help="Path to a .env file with Personal API settings.",
     )
     explore_parser.add_argument(
-        "--no-interactive",
+        "--api-key-file",
+        type=Path,
+        default=None,
+        help="Explicit path to a file containing your Garmin Personal API key.",
+    )
+    explore_parser.add_argument(
+        "--force-refresh-token",
         action="store_true",
-        help="Fail instead of prompting for credentials or MFA code.",
+        help="Ignore any cached bearer token and exchange the API key for a fresh token.",
     )
 
     return parser
@@ -131,14 +137,22 @@ def _cmd_explore(args: argparse.Namespace) -> int:
     # Validate probe selection before authenticating so typos fail immediately.
     select_probes(categories=args.category, probe_names=args.probes)
 
-    config = load_garmin_config(env_file=args.env_file)
-    client = authenticate(config, interactive=not args.no_interactive)
-    results = explore_metrics(
-        client,
-        target_date,
-        categories=args.category,
-        probe_names=args.probes,
+    config = load_garmin_config(
+        env_file=args.env_file,
+        api_key_file=args.api_key_file,
     )
+    client = authenticate(config, force_refresh=args.force_refresh_token)
+    try:
+        results = explore_metrics(
+            client,
+            target_date,
+            categories=args.category,
+            probe_names=args.probes,
+        )
+    finally:
+        close_fn = getattr(client, "close", None)
+        if callable(close_fn):
+            close_fn()
 
     if args.output is not None:
         save_raw_snapshot(results, args.output, target_date=target_date)

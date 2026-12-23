@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -21,8 +22,8 @@ def test_cli_list_probes(capsys: pytest.CaptureFixture[str]) -> None:
     exit_code = main(["list-probes", "--category", "sleep"])
     assert exit_code == 0
     out = capsys.readouterr().out
-    assert "[sleep] sleep_data -> get_sleep_data" in out
-    assert "[sleep] hrv_data -> get_hrv_data" in out
+    assert "[sleep] daily_sleep -> get_daily_sleep" in out
+    assert "[sleep] daily_hrv -> get_daily_hrv" in out
     assert "[daily]" not in out
 
 
@@ -30,23 +31,33 @@ def test_cli_list_methods(capsys: pytest.CaptureFixture[str]) -> None:
     exit_code = main(["list-methods", "--filter", "hrv"])
     assert exit_code == 0
     out = capsys.readouterr().out
-    assert "get_hrv_data(" in out
+    assert "get_daily_hrv(" in out
     assert "Total matching methods:" in out
 
 
-def test_cli_explore_text_and_snapshot(
+def test_cli_explore_text_snapshot_and_closes_client(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     class FakeClient:
-        def get_user_summary(self, cdate: str) -> dict[str, Any]:
-            return {"calendarDate": cdate, "totalSteps": 12345}
+        def __init__(self) -> None:
+            self.closed = False
 
-    monkeypatch.setattr(
-        "garmin_sheet_updater.cli.authenticate",
-        lambda _config, interactive=True: FakeClient(),
-    )
+        def get_daily_summaries(self, start_date: date, end_date: date) -> dict[str, Any]:
+            return {"calendarDate": start_date.isoformat(), "totalSteps": 12345}
+
+        def close(self) -> None:
+            self.closed = True
+
+    fake_client = FakeClient()
+    seen_force_refresh: list[bool] = []
+
+    def _fake_auth(_config: Any, *, force_refresh: bool = False) -> FakeClient:
+        seen_force_refresh.append(force_refresh)
+        return fake_client
+
+    monkeypatch.setattr("garmin_sheet_updater.cli.authenticate", _fake_auth)
 
     out_file = tmp_path / "out.json"
     exit_code = main(
@@ -55,16 +66,18 @@ def test_cli_explore_text_and_snapshot(
             "--date",
             "2026-12-22",
             "--probe",
-            "user_summary",
+            "daily_summaries",
             "--output",
             str(out_file),
-            "--no-interactive",
+            "--force-refresh-token",
         ]
     )
 
     assert exit_code == 0
+    assert seen_force_refresh == [True]
+    assert fake_client.closed is True
     stdout = capsys.readouterr().out
-    assert "Garmin Connect Metric Exploration — 2026-12-22" in stdout
+    assert "Garmin Personal API Metric Exploration — 2026-12-22" in stdout
     assert "12345" in stdout
     assert f"Saved raw snapshot to {out_file}" in stdout
     assert out_file.exists()
@@ -75,19 +88,19 @@ def test_cli_explore_json_output(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     class FakeClient:
-        def get_user_summary(self, cdate: str) -> dict[str, Any]:
-            return {"calendarDate": cdate, "totalSteps": 5000}
+        def get_daily_summaries(self, start_date: date, end_date: date) -> dict[str, Any]:
+            return {"calendarDate": start_date.isoformat(), "totalSteps": 5000}
 
     monkeypatch.setattr(
         "garmin_sheet_updater.cli.authenticate",
-        lambda _config, interactive=True: FakeClient(),
+        lambda _config, *, force_refresh=False: FakeClient(),
     )
 
-    exit_code = main(["explore", "--date", "2026-12-22", "--probe", "user_summary", "--json"])
+    exit_code = main(["explore", "--date", "2026-12-22", "--probe", "daily_summaries", "--json"])
     assert exit_code == 0
     payload = json.loads(capsys.readouterr().out)
     assert payload["target_date"] == "2026-12-22"
-    assert payload["results"][0]["name"] == "user_summary"
+    assert payload["results"][0]["name"] == "daily_summaries"
     assert payload["results"][0]["status"] == "ok"
 
 
@@ -95,14 +108,14 @@ def test_cli_explore_handles_auth_error(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    def _fail_auth(_config: Any, interactive: bool = True) -> Any:
-        raise GarminAuthError("bad credentials")
+    def _fail_auth(_config: Any, *, force_refresh: bool = False) -> Any:
+        raise GarminAuthError("missing API key")
 
     monkeypatch.setattr("garmin_sheet_updater.cli.authenticate", _fail_auth)
 
-    exit_code = main(["explore", "--probe", "user_summary"])
+    exit_code = main(["explore", "--probe", "daily_summaries"])
     assert exit_code == 1
-    assert "Error: bad credentials" in capsys.readouterr().err
+    assert "Error: missing API key" in capsys.readouterr().err
 
 
 def test_cli_explore_rejects_unknown_probe(capsys: pytest.CaptureFixture[str]) -> None:
