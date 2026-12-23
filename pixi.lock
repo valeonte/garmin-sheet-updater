@@ -44,19 +44,15 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/40/9e/2b38731e0fc536806f16490e1a12d7f0dc2a1235aa8cc07bcc75416a7daa/pluggy-1.7.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/42/ad/e6ec4102a4cf0848facdffed400b11e5e283008860d76116da16ee304eae/coverage-7.18.0-cp313-cp313-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/51/39/1f5d8c8877a0fa327db959c19341d4be61660de1ab6b7391f9eb805bcd67/pytest-9.2.0-py3-none-any.whl
-      - pypi: https://files.pythonhosted.org/packages/56/07/22269e42590543cc16991206888821b1d5c5da383df99d9e08a9fb077325/ua_generator-2.1.11-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/56/43/4ca9e49d27a1fcf6bece6f6aec0ea46bb9112489b93d4b688fb415457bdb/iniconfig-2.3.1-py3-none-any.whl
-      - pypi: https://files.pythonhosted.org/packages/58/ec/c78525fca501d8920553f73b370ee86a9a51c0261d5921ed983b390497e7/garminconnect-0.3.22-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/60/d1/38f3a3405989a89ac18390803e70c6ad7c7760da4f9b83cbeca0c44a0c72/python_dotenv-1.2.4-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/6d/39/5eec3296860b94ac20bb8ed807725b88f6adfab3f343df592afd975f5f86/certifi-2026.11.20-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/7e/b2/8c90754ea9ee2adb2b91b2fcf9f38f5e2ca85b8f71c9dbc41f0c01c2fccb/ruff-0.17.8-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
-      - pypi: https://files.pythonhosted.org/packages/95/95/86342356ff5953b3fb06f7ef7c5bee212d45e770abc7218d451b9148313c/cffi-2.1.1-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/9d/7a/d968e294073affff457b041c2be9868a40c1c71f4a35fcc1e45e5493067b/pytest_cov-7.1.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/a0/f4/c67b0b3f1b9245e8d266f0f112c500d50e5b4e83cb6f3b71b6528104182a/requests-2.34.2-py3-none-any.whl
-      - pypi: https://files.pythonhosted.org/packages/b6/ae/315bbeee126a769cbde43cf4908acb4b40408d8bf8bbf334dd7368d8dadf/pycparser-3.12-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/ba/7b/5504f91c9c2733f693d7759e50ede5d27119d4da7e5836c46d3b5ff81d56/packaging-26.4-py3-none-any.whl
-      - pypi: https://files.pythonhosted.org/packages/cc/08/e381c2b9883fa1416ef440a44b39f38363b7d2888311f95591394b2c61b5/curl_cffi-0.17.1-cp310-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/e9/55/3bd5e411bc3b41c457fb0c4a61e19db5223b47b2b7ce6a10273d7247fe44/ty-1.5.0-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
+      - pypi: https://files.pythonhosted.org/packages/ee/49/85057d1bf5fa81d261d4b786659d3b97574d56a4be2acbc2cab596a6d0ad/garmin_connect_personal_api_python-1.1.0-py3-none-any.whl
 packages:
 - conda: https://conda.anaconda.org/conda-forge/linux-64/_openmp_mutex-4.5-20_gnu.conda
   build_number: 20
@@ -386,7 +382,7 @@ packages:
 - pypi: ./
   name: garmin-sheet-updater
   requires_dist:
-  - garminconnect>=0.2.25
+  - garmin-connect-personal-api-python>=1.1.0
   - python-dotenv>=1.0.1
   requires_python: '>=3.12'
 - pypi: https://files.pythonhosted.org/packages/1e/69/7571ad1e4f4bc84a53d917d18e4cf0b75c2c71b2ee5baeb44637a91c47f6/pygments-2.21.1-py3-none-any.whl
@@ -460,47 +456,11 @@ packages:
   - setuptools ; extra == 'dev'
   - xmlschema ; extra == 'dev'
   requires_python: '>=3.10'
-- pypi: https://files.pythonhosted.org/packages/56/07/22269e42590543cc16991206888821b1d5c5da383df99d9e08a9fb077325/ua_generator-2.1.11-py3-none-any.whl
-  name: ua-generator
-  version: 2.1.11
-  sha256: 773d6821b5b16624e080bb43a0256bb989aa4edfbd7456d9f8ce7d1be76143ff
-  requires_python: '>=3.9'
 - pypi: https://files.pythonhosted.org/packages/56/43/4ca9e49d27a1fcf6bece6f6aec0ea46bb9112489b93d4b688fb415457bdb/iniconfig-2.3.1-py3-none-any.whl
   name: iniconfig
   version: 2.3.1
   sha256: 9121e2c1fdb355232495be3194c8dfe87ccc2d5dee45947b78e68f499790d7a7
   requires_python: '>=3.10'
-- pypi: https://files.pythonhosted.org/packages/58/ec/c78525fca501d8920553f73b370ee86a9a51c0261d5921ed983b390497e7/garminconnect-0.3.22-py3-none-any.whl
-  name: garminconnect
-  version: 0.3.22
-  sha256: 27139088246cf332cd231ebc59325c494ae013feb4af50954140a0491e76c956
-  requires_dist:
-  - curl-cffi>=0.15.0
-  - requests>=2.33.0
-  - ua-generator>=1.0
-  - tzdata ; sys_platform == 'win32'
-  - ipython ; extra == 'dev'
-  - ipdb ; extra == 'dev'
-  - ipykernel ; extra == 'dev'
-  - pandas ; extra == 'dev'
-  - matplotlib ; extra == 'dev'
-  - pydantic>=2.4.0 ; extra == 'workout'
-  - pydantic>=2.4.0 ; extra == 'typed'
-  - bandit[toml] ; extra == 'security'
-  - pip-audit ; extra == 'security'
-  - black[jupyter] ; extra == 'linting'
-  - ruff ; extra == 'linting'
-  - mypy ; extra == 'linting'
-  - isort ; extra == 'linting'
-  - types-requests ; extra == 'linting'
-  - pre-commit ; extra == 'linting'
-  - codespell ; extra == 'linting'
-  - coverage ; extra == 'testing'
-  - pytest ; extra == 'testing'
-  - pytest-vcr>=1.0.2 ; extra == 'testing'
-  - vcrpy>=7.0.0 ; extra == 'testing'
-  - readchar ; extra == 'example'
-  requires_python: '>=3.12'
 - pypi: https://files.pythonhosted.org/packages/60/d1/38f3a3405989a89ac18390803e70c6ad7c7760da4f9b83cbeca0c44a0c72/python_dotenv-1.2.4-py3-none-any.whl
   name: python-dotenv
   version: 1.2.4
@@ -518,13 +478,6 @@ packages:
   version: 0.17.8
   sha256: c7bd5ecaa7d7546b337e0219be60a935b1bb9ef390fa337c7879b691bc022824
   requires_python: '>=3.7'
-- pypi: https://files.pythonhosted.org/packages/95/95/86342356ff5953b3fb06f7ef7c5bee212d45e770abc7218d451b9148313c/cffi-2.1.1-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
-  name: cffi
-  version: 2.1.1
-  sha256: a931079504ecc49efed7744c476a5c343a92fabf66dec2db95edb1b2fdc770e2
-  requires_dist:
-  - pycparser ; implementation_name != 'PyPy'
-  requires_python: '>=3.10'
 - pypi: https://files.pythonhosted.org/packages/9d/7a/d968e294073affff457b041c2be9868a40c1c71f4a35fcc1e45e5493067b/pytest_cov-7.1.0-py3-none-any.whl
   name: pytest-cov
   version: 7.1.0
@@ -549,62 +502,26 @@ packages:
   - pysocks>=1.5.6,!=1.5.7 ; extra == 'socks'
   - chardet>=3.0.2,<8 ; extra == 'use-chardet-on-py3'
   requires_python: '>=3.10'
-- pypi: https://files.pythonhosted.org/packages/b6/ae/315bbeee126a769cbde43cf4908acb4b40408d8bf8bbf334dd7368d8dadf/pycparser-3.12-py3-none-any.whl
-  name: pycparser
-  version: '3.12'
-  sha256: a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e
-  requires_python: '>=3.11'
 - pypi: https://files.pythonhosted.org/packages/ba/7b/5504f91c9c2733f693d7759e50ede5d27119d4da7e5836c46d3b5ff81d56/packaging-26.4-py3-none-any.whl
   name: packaging
   version: '26.4'
   sha256: 81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2
-  requires_python: '>=3.10'
-- pypi: https://files.pythonhosted.org/packages/cc/08/e381c2b9883fa1416ef440a44b39f38363b7d2888311f95591394b2c61b5/curl_cffi-0.17.1-cp310-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
-  name: curl-cffi
-  version: 0.17.1
-  sha256: 1772943383feef3e9d3234c0f7955a7a03de8ccf4b9d765a61d03fa3918bd232
-  requires_dist:
-  - cffi>=2.1.1
-  - certifi>=2026.10.19
-  - readability-lxml>=0.8.1 ; extra == 'extra'
-  - markdownify>=1.1.0 ; extra == 'extra'
-  - lxml-html-clean ; extra == 'extra'
-  - jsonpath-ng>=1.7,<2 ; extra == 'extra'
-  - rich ; extra == 'cli'
-  - jsonpath-ng>=1.7,<2 ; extra == 'dev'
-  - charset-normalizer>=3.3.2,<4.0 ; extra == 'dev'
-  - coverage>=6.4.1,<7.0 ; extra == 'dev'
-  - cryptography>=46.0.4,<51.0 ; extra == 'dev'
-  - httpx>=0.23.1,<1.0 ; extra == 'dev'
-  - pytest>=8.1.1,<9.0 ; extra == 'dev'
-  - pytest-asyncio>=0.23.6,<1.0 ; extra == 'dev'
-  - pytest-trio>=0.8.0,<1.0 ; extra == 'dev'
-  - ruff>=0.3.5,<1.0 ; extra == 'dev'
-  - trio>=0.25.0,<1.0 ; extra == 'dev'
-  - trustme>=1.1.0,<2.0 ; extra == 'dev'
-  - uvicorn>=0.29.0,<1.0 ; extra == 'dev'
-  - websockets>=14.0 ; extra == 'dev'
-  - typing-extensions ; extra == 'dev'
-  - cibuildwheel ; extra == 'build'
-  - wheel ; extra == 'build'
-  - jsonpath-ng>=1.7,<2 ; extra == 'test'
-  - charset-normalizer>=3.3.2,<4.0 ; extra == 'test'
-  - cryptography>=46.0.4,<51.0 ; extra == 'test'
-  - litestar>=2.19.0,<3.0 ; extra == 'test'
-  - httpx>=0.23.1,<1.0 ; extra == 'test'
-  - proxy-py>=2.4.3,<3.0 ; extra == 'test'
-  - pytest>=8.1.1,<9.0 ; extra == 'test'
-  - pytest-asyncio>=0.23.6,<1.0 ; extra == 'test'
-  - pytest-trio>=0.8.0,<1.0 ; extra == 'test'
-  - python-multipart>=0.0.9,<1.0 ; extra == 'test'
-  - trio>=0.25.0,<1.0 ; extra == 'test'
-  - trustme>=1.1.0,<2.0 ; extra == 'test'
-  - uvicorn>=0.29.0,<1.0 ; extra == 'test'
-  - websockets>=14.0 ; extra == 'test'
-  - typing-extensions ; extra == 'test'
   requires_python: '>=3.10'
 - pypi: https://files.pythonhosted.org/packages/e9/55/3bd5e411bc3b41c457fb0c4a61e19db5223b47b2b7ce6a10273d7247fe44/ty-1.5.0-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
   name: ty
   version: 1.5.0
   sha256: af44fb4ec1a86f03c1689e45428886a9c1758307ef39af094f143d067534543a
   requires_python: '>=3.8'
+- pypi: https://files.pythonhosted.org/packages/ee/49/85057d1bf5fa81d261d4b786659d3b97574d56a4be2acbc2cab596a6d0ad/garmin_connect_personal_api_python-1.1.0-py3-none-any.whl
+  name: garmin-connect-personal-api-python
+  version: 1.1.0
+  sha256: f128b3c601544788950eb7172581395057fe6d675db584f3dd3df37057f61bae
+  requires_dist:
+  - requests>=2.31,<3
+  - rich>=13.7,<15 ; extra == 'interactive'
+  - garmin-connect-personal-api-python[interactive] ; extra == 'dev'
+  - pytest>=8,<9 ; extra == 'dev'
+  - pytest-cov>=5,<7 ; extra == 'dev'
+  - pyright>=1.1,<2 ; extra == 'dev'
+  - ruff>=0.9,<1 ; extra == 'dev'
+  requires_python: '>=3.12'

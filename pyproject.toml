@@ -9,7 +9,7 @@ description = "Periodically pull metrics from Garmin Connect and update a Google
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "garminconnect>=0.2.25",
+    "garmin-connect-personal-api-python>=1.1.0",
     "python-dotenv>=1.0.1",
 ]
 

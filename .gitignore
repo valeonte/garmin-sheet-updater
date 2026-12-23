@@ -26,8 +26,8 @@ htmlcov/
 *.json
 !tests/**/*.json
 data/
-.garminconnect/
-garmin_tokens/
+connect-personal-api-key
+connect-personal-api-bearer-token.json
 
 # Editor / OS
 .vscode/
