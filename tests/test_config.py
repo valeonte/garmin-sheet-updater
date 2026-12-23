@@ -1,4 +1,4 @@
-"""Unit tests for Garmin Personal API configuration loading."""
+"""Unit tests for Garmin Personal API and Withings OAuth configuration loading."""
 
 from __future__ import annotations
 
@@ -8,7 +8,13 @@ import pytest
 from garmin_personal_api import DEFAULT_BEARER_TOKEN_CACHE_FILE
 from garmin_personal_api.constants import DEFAULT_TIMEOUT_SECONDS
 
-from garmin_sheet_updater.config import GarminConfig, load_garmin_config
+from garmin_sheet_updater.config import (
+    DEFAULT_WITHINGS_TOKEN_CACHE_FILE,
+    GarminConfig,
+    WithingsConfig,
+    load_garmin_config,
+    load_withings_config,
+)
 
 
 def test_load_garmin_config_defaults() -> None:
@@ -92,3 +98,54 @@ def test_load_garmin_config_reads_env_file(tmp_path: Path, monkeypatch: pytest.M
     assert config.api_key == "key-from-env-file"
     assert config.bearer_token_cache_file == Path("/custom/cache.json")
     assert config.timeout == 15.0
+
+
+def test_load_withings_config_defaults() -> None:
+    config = load_withings_config(environ={})
+    assert config == WithingsConfig(
+        client_id=None,
+        client_secret=None,
+        callback_uri=None,
+        token_cache_file=DEFAULT_WITHINGS_TOKEN_CACHE_FILE,
+        timeout=DEFAULT_TIMEOUT_SECONDS,
+    )
+
+
+def test_withings_config_hides_client_secret_in_repr() -> None:
+    config = WithingsConfig(client_id="cid", client_secret="super-secret-withings")
+    assert "super-secret-withings" not in repr(config)
+
+
+def test_load_withings_config_populates_strips_and_overrides() -> None:
+    config = load_withings_config(
+        environ={
+            "WITHINGS_CLIENT_ID": "  env-id  ",
+            "WITHINGS_CLIENT_SECRET": "  env-secret  ",
+            "WITHINGS_CALLBACK_URI": " https://example.com/cb ",
+            "WITHINGS_TOKEN_CACHE": " /tmp/withings.json ",
+            "WITHINGS_TIMEOUT": "25",
+        }
+    )
+    assert config.client_id == "env-id"
+    assert config.client_secret == "env-secret"
+    assert config.callback_uri == "https://example.com/cb"
+    assert config.token_cache_file == Path("/tmp/withings.json")
+    assert config.timeout == 25.0
+
+    overridden = load_withings_config(
+        environ={"WITHINGS_CLIENT_ID": "env-id"},
+        client_id="  explicit-id ",
+        client_secret=" explicit-secret ",
+        callback_uri=" https://override.example/cb ",
+        token_cache_file=Path("/override/tokens.json"),
+    )
+    assert overridden.client_id == "explicit-id"
+    assert overridden.client_secret == "explicit-secret"
+    assert overridden.callback_uri == "https://override.example/cb"
+    assert overridden.token_cache_file == Path("/override/tokens.json")
+
+
+@pytest.mark.parametrize("raw_timeout", ["bad", "0", "-1"])
+def test_load_withings_config_rejects_invalid_timeout(raw_timeout: str) -> None:
+    with pytest.raises(ValueError, match="WITHINGS_TIMEOUT"):
+        load_withings_config(environ={"WITHINGS_TIMEOUT": raw_timeout})
