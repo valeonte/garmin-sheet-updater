@@ -9,10 +9,15 @@ from garmin_personal_api import DEFAULT_BEARER_TOKEN_CACHE_FILE
 from garmin_personal_api.constants import DEFAULT_TIMEOUT_SECONDS
 
 from garmin_sheet_updater.config import (
+    DEFAULT_GOOGLE_SHEET_TAB,
+    DEFAULT_SYNC_LOG_DIR,
     DEFAULT_WITHINGS_TOKEN_CACHE_FILE,
     GarminConfig,
+    GoogleSheetsConfig,
     WithingsConfig,
     load_garmin_config,
+    load_google_sheets_config,
+    load_sync_log_dir,
     load_withings_config,
 )
 
@@ -149,3 +154,48 @@ def test_load_withings_config_populates_strips_and_overrides() -> None:
 def test_load_withings_config_rejects_invalid_timeout(raw_timeout: str) -> None:
     with pytest.raises(ValueError, match="WITHINGS_TIMEOUT"):
         load_withings_config(environ={"WITHINGS_TIMEOUT": raw_timeout})
+
+
+def test_load_google_sheets_config_defaults_and_overrides() -> None:
+    default_cfg = load_google_sheets_config(environ={})
+    assert default_cfg == GoogleSheetsConfig(
+        service_account_file=None,
+        spreadsheet_id=None,
+        sheet_tab=DEFAULT_GOOGLE_SHEET_TAB,
+        timeout=DEFAULT_TIMEOUT_SECONDS,
+    )
+
+    from_env = load_google_sheets_config(
+        environ={
+            "GOOGLE_SERVICE_ACCOUNT_FILE": " /tmp/sa.json ",
+            "GOOGLE_SHEET_ID": " sheet-abc ",
+            "GOOGLE_SHEET_TAB": " Custom Tab ",
+            "GOOGLE_SHEETS_TIMEOUT": "40",
+        }
+    )
+    assert from_env.service_account_file == Path("/tmp/sa.json")
+    assert from_env.spreadsheet_id == "sheet-abc"
+    assert from_env.sheet_tab == "Custom Tab"
+    assert from_env.timeout == 40.0
+
+    overridden = load_google_sheets_config(
+        environ={"GOOGLE_SHEET_ID": "env-sheet"},
+        service_account_file=Path("/override/sa.json"),
+        spreadsheet_id=" override-sheet ",
+        sheet_tab=" Override Tab ",
+    )
+    assert overridden.service_account_file == Path("/override/sa.json")
+    assert overridden.spreadsheet_id == "override-sheet"
+    assert overridden.sheet_tab == "Override Tab"
+
+
+@pytest.mark.parametrize("raw_timeout", ["bad", "0", "-2"])
+def test_load_google_sheets_config_rejects_invalid_timeout(raw_timeout: str) -> None:
+    with pytest.raises(ValueError, match="GOOGLE_SHEETS_TIMEOUT"):
+        load_google_sheets_config(environ={"GOOGLE_SHEETS_TIMEOUT": raw_timeout})
+
+
+def test_load_sync_log_dir() -> None:
+    assert load_sync_log_dir(environ={}) == DEFAULT_SYNC_LOG_DIR
+    assert load_sync_log_dir(environ={"SYNC_LOG_DIR": " /tmp/my-logs "}) == Path("/tmp/my-logs")
+    assert load_sync_log_dir(environ={"SYNC_LOG_DIR": "/env"}, log_dir=Path("/cli")) == Path("/cli")

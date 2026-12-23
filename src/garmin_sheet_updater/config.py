@@ -1,4 +1,4 @@
-"""Configuration loading for Garmin Connect Personal API and Withings API."""
+"""Configuration loading for Garmin Connect, Withings, and Google Sheets APIs."""
 
 from __future__ import annotations
 
@@ -25,6 +25,17 @@ WITHINGS_TOKEN_CACHE_ENV_VAR = "WITHINGS_TOKEN_CACHE"
 WITHINGS_TIMEOUT_ENV_VAR = "WITHINGS_TIMEOUT"
 DEFAULT_WITHINGS_TOKEN_CACHE_FILE = Path.home() / ".config" / "withings" / "oauth-tokens.json"
 
+GOOGLE_SERVICE_ACCOUNT_FILE_ENV_VAR = "GOOGLE_SERVICE_ACCOUNT_FILE"
+GOOGLE_SHEET_ID_ENV_VAR = "GOOGLE_SHEET_ID"
+GOOGLE_SHEET_TAB_ENV_VAR = "GOOGLE_SHEET_TAB"
+GOOGLE_SHEETS_TIMEOUT_ENV_VAR = "GOOGLE_SHEETS_TIMEOUT"
+DEFAULT_GOOGLE_SHEET_TAB = "Daily Dashboard"
+
+SYNC_LOG_DIR_ENV_VAR = "SYNC_LOG_DIR"
+DEFAULT_SYNC_LOG_DIR = Path.home() / "logs" / "garmin-sheet-updater"
+
+_REPO_ROOT_ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
+
 
 @dataclass(frozen=True, slots=True)
 class GarminConfig:
@@ -44,6 +55,16 @@ class WithingsConfig:
     client_secret: str | None = field(default=None, repr=False)
     callback_uri: str | None = None
     token_cache_file: Path = DEFAULT_WITHINGS_TOKEN_CACHE_FILE
+    timeout: float = DEFAULT_TIMEOUT_SECONDS
+
+
+@dataclass(frozen=True, slots=True)
+class GoogleSheetsConfig:
+    """Configuration required to update a Google Sheet via a Service Account."""
+
+    service_account_file: Path | None = None
+    spreadsheet_id: str | None = None
+    sheet_tab: str = DEFAULT_GOOGLE_SHEET_TAB
     timeout: float = DEFAULT_TIMEOUT_SECONDS
 
 
@@ -69,13 +90,23 @@ def _parse_timeout(raw_value: str | None, *, env_var: str = TIMEOUT_ENV_VAR) -> 
     return parsed
 
 
+def _resolve_default_env_file() -> Path | None:
+    cwd_env = Path.cwd() / ".env"
+    if cwd_env.is_file():
+        return cwd_env
+    if _REPO_ROOT_ENV_FILE.is_file():
+        return _REPO_ROOT_ENV_FILE
+    return None
+
+
 def _resolve_environ(
     *,
     env_file: Path | None,
     environ: Mapping[str, str] | None,
 ) -> Mapping[str, str]:
     if environ is None:
-        load_dotenv(dotenv_path=env_file, override=False)
+        resolved_env_file = env_file if env_file is not None else _resolve_default_env_file()
+        load_dotenv(dotenv_path=resolved_env_file, override=False)
         return os.environ
     return environ
 
@@ -160,3 +191,57 @@ def load_withings_config(
         token_cache_file=resolved_token_cache,
         timeout=_parse_timeout(env.get(WITHINGS_TIMEOUT_ENV_VAR), env_var=WITHINGS_TIMEOUT_ENV_VAR),
     )
+
+
+def load_google_sheets_config(
+    *,
+    env_file: Path | None = None,
+    environ: Mapping[str, str] | None = None,
+    service_account_file: Path | None = None,
+    spreadsheet_id: str | None = None,
+    sheet_tab: str | None = None,
+) -> GoogleSheetsConfig:
+    """Load Google Sheets Service Account config from env vars and an optional `.env` file."""
+    env = _resolve_environ(env_file=env_file, environ=environ)
+
+    if service_account_file is not None:
+        resolved_sa_file: Path | None = service_account_file.expanduser()
+    else:
+        sa_raw = _clean_optional(env.get(GOOGLE_SERVICE_ACCOUNT_FILE_ENV_VAR))
+        resolved_sa_file = Path(sa_raw).expanduser() if sa_raw is not None else None
+
+    resolved_sheet_id = (
+        _clean_optional(spreadsheet_id)
+        if spreadsheet_id is not None
+        else _clean_optional(env.get(GOOGLE_SHEET_ID_ENV_VAR))
+    )
+
+    resolved_tab = (
+        _clean_optional(sheet_tab)
+        if sheet_tab is not None
+        else _clean_optional(env.get(GOOGLE_SHEET_TAB_ENV_VAR))
+    ) or DEFAULT_GOOGLE_SHEET_TAB
+
+    return GoogleSheetsConfig(
+        service_account_file=resolved_sa_file,
+        spreadsheet_id=resolved_sheet_id,
+        sheet_tab=resolved_tab,
+        timeout=_parse_timeout(
+            env.get(GOOGLE_SHEETS_TIMEOUT_ENV_VAR),
+            env_var=GOOGLE_SHEETS_TIMEOUT_ENV_VAR,
+        ),
+    )
+
+
+def load_sync_log_dir(
+    *,
+    env_file: Path | None = None,
+    environ: Mapping[str, str] | None = None,
+    log_dir: Path | None = None,
+) -> Path:
+    """Resolve the directory for daily sync log files."""
+    if log_dir is not None:
+        return log_dir.expanduser()
+    env = _resolve_environ(env_file=env_file, environ=environ)
+    raw_dir = _clean_optional(env.get(SYNC_LOG_DIR_ENV_VAR))
+    return Path(raw_dir).expanduser() if raw_dir is not None else DEFAULT_SYNC_LOG_DIR

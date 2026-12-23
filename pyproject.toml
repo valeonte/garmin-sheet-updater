@@ -10,6 +10,8 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "garmin-connect-personal-api-python>=1.1.0",
+    "google-api-python-client>=2.150.0",
+    "google-auth>=2.35.0",
     "python-dotenv>=1.0.1",
     "requests>=2.31.0",
 ]
@@ -56,6 +58,7 @@ list-probes = "garmin-explore list-probes"
 list-methods = "garmin-explore list-methods"
 withings-auth = "garmin-explore withings-auth"
 fetch = "garmin-explore fetch"
+sync = "garmin-explore sync"
 
 # ---------------------------------------------------------------------------
 # Ruff
