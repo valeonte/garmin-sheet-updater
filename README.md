@@ -4,7 +4,7 @@ Pull daily health and fitness metrics from the official [Garmin Connect Personal
 
 ## Metric Sources
 
-- **Garmin Connect Personal API:** Sleep (total duration, stages, score) and Resting Heart Rate.
+- **Garmin Connect Personal API:** Sleep (total duration, stages, score), Resting Heart Rate, and logged basketball activities (`Basketball Done?`).
 - **Withings API (OAuth 2.0):** Daily steps and body composition (weight, body fat %, fat mass, muscle mass, bone mass — using the **first** weigh-in of the day when multiple weigh-ins occur).
 
 ## Setup
@@ -97,8 +97,8 @@ pixi run sync -- --date 2026-12-23
 ```
 
 ### Sync Safety & Behavior
-- Looks up the header row containing `Date` and maps columns dynamically by header name (`Weight (kg)`, `Steps`, `Sleep (hrs)`, `Resting HR (bpm)`, `Sleep Score`, `Body Fat (%)`).
-- Only writes non-null API values that have changed; never overwrites formula columns or manual columns (`Lifting Done?`, `Basketball Done?`, `Notes`).
+- Looks up the header row containing `Date` and maps columns dynamically by header name (`Weight (kg)`, `Steps`, `Sleep (hrs)`, `Resting HR (bpm)`, `Sleep Score`, `Body Fat (%)`, plus optional `Basketball Done?`).
+- Only writes non-null API values that have changed (sets `Basketball Done?` to `Yes` when a Garmin basketball activity is detected, leaving non-basketball days untouched); never overwrites formula columns or manual columns (`Lifting Done?`, `Notes`).
 - If a date is newer than the last date in `Daily Dashboard`, appends dates one by one chronologically up to the target date, preserving any pre-populated formulas and copying formulas/formatting from the previous date row when extending into uninitialized rows.
 - Batches writes with `spreadsheets.values.batchUpdate` (`USER_ENTERED`) and retries transient HTTP 429/5xx/network errors with exponential backoff.
 - Writes daily timestamped logs to `~/logs/garmin-sheet-updater/sync-YYYY-MM-DD.log` and automatically prunes log files older than 30 days.

@@ -259,6 +259,7 @@ def test_metric_row_to_sheet_values_skips_missing() -> None:
         resting_hr=54,
         sleep_score=66,
         body_fat_pct=21.1,
+        basketball_done=True,
     )
     assert metric_row_to_sheet_values(full) == {
         "Weight (kg)": 100.98,
@@ -267,9 +268,14 @@ def test_metric_row_to_sheet_values_skips_missing() -> None:
         "Resting HR (bpm)": 54,
         "Sleep Score": 66,
         "Body Fat (%)": "21.10%",
+        "Basketball Done?": "Yes",
     }
 
-    partial = DailyHealthMetrics(calendar_date=date(2026, 12, 20), steps=5000)
+    partial = DailyHealthMetrics(
+        calendar_date=date(2026, 12, 20),
+        steps=5000,
+        basketball_done=False,
+    )
     assert metric_row_to_sheet_values(partial) == {"Steps": 5000}
 
 
@@ -340,6 +346,67 @@ def test_plan_sheet_sync_idempotent_non_destructive_and_partial_metrics() -> Non
         ("'Daily Dashboard'!C11", 100.5),
         ("'Daily Dashboard'!L11", 8.0),
     ]
+
+
+def test_plan_sheet_sync_updates_basketball_done_idempotently_and_skips_missing_column() -> None:
+    values = _sample_sheet_values()
+    # Set 2026-12-19 Basketball Done? (col 15 / P) to "Yes" and 2026-12-20 to "No".
+    values[9][15] = "Yes"
+    values[10][15] = "No"
+    snapshot = parse_sheet_snapshot(
+        values,
+        sheet_id=0,
+        sheet_tab="Daily Dashboard",
+        row_count=100,
+    )
+
+    # 2026-12-19 already "Yes" -> skipped (idempotent).
+    # 2026-12-20 had "No" but Garmin recorded basketball -> updated to "Yes".
+    plan = plan_sheet_sync(
+        snapshot,
+        [
+            DailyHealthMetrics(calendar_date=date(2026, 12, 19), basketball_done=True),
+            DailyHealthMetrics(calendar_date=date(2026, 12, 20), basketball_done=True),
+        ],
+    )
+    assert plan.skipped_dates == (date(2026, 12, 19),)
+    assert plan.updated_dates == (date(2026, 12, 20),)
+    assert [(u.a1_range, u.old_value, u.new_value) for u in plan.cell_updates] == [
+        ("'Daily Dashboard'!P11", "No", "Yes"),
+    ]
+
+    # When basketball_done is None, an existing "Yes" is never overwritten.
+    preserve_plan = plan_sheet_sync(
+        snapshot,
+        [DailyHealthMetrics(calendar_date=date(2026, 12, 19), basketball_done=None)],
+    )
+    assert preserve_plan.cell_updates == ()
+    assert preserve_plan.skipped_dates == (date(2026, 12, 19),)
+
+    # Sheet without optional "Basketball Done?" column gracefully skips that field.
+    minimal_snapshot = parse_sheet_snapshot(
+        [
+            [
+                "Date",
+                "Weight (kg)",
+                "Steps",
+                "Sleep (hrs)",
+                "Resting HR (bpm)",
+                "Sleep Score",
+                "Body Fat (%)",
+            ],
+            ["2026-12-19", 100.0, 5000, 7.5, 55, 70, "20.00%"],
+        ],
+        sheet_id=0,
+        sheet_tab="Daily Dashboard",
+        row_count=10,
+    )
+    minimal_plan = plan_sheet_sync(
+        minimal_snapshot,
+        [DailyHealthMetrics(calendar_date=date(2026, 12, 19), basketball_done=True)],
+    )
+    assert minimal_plan.cell_updates == ()
+    assert minimal_plan.skipped_dates == (date(2026, 12, 19),)
 
 
 def test_plan_sheet_sync_adds_future_dates_one_by_one_and_preserves_prepopulated_formulas() -> None:

@@ -9,12 +9,14 @@ import pytest
 
 from garmin_sheet_updater.metrics import (
     DailyHealthMetrics,
+    extract_garmin_basketball_dates,
     extract_garmin_resting_hr_by_date,
     extract_garmin_sleep_by_date,
     extract_withings_body_comp_by_date,
     extract_withings_steps_by_date,
     fetch_daily_health_metrics,
     format_daily_metrics_table,
+    is_basketball_activity,
 )
 
 
@@ -62,6 +64,72 @@ def test_extract_garmin_resting_hr_by_date_supports_wrapped_and_flat_payloads() 
     flat = [{"calendarDate": "2026-12-22", "heartRate": {"restingValue": True}}]
     assert extract_garmin_resting_hr_by_date(flat) == {date(2026, 12, 22): None}
     assert extract_garmin_resting_hr_by_date({"unexpected": 1}) == {}
+
+
+def test_is_basketball_activity_and_extract_garmin_basketball_dates() -> None:
+    assert is_basketball_activity({"activityType": {"typeKey": "basketball"}}) is True
+    assert is_basketball_activity({"activityType": "wheelchair_basketball"}) is True
+    assert (
+        is_basketball_activity(
+            {"activityType": {"typeKey": "other"}, "activityName": "Friday Basketball"}
+        )
+        is True
+    )
+    assert (
+        is_basketball_activity({"activityType": {"typeKey": "running"}, "activityName": "Easy Run"})
+        is False
+    )
+
+    payload = [
+        # Matched via activityType.typeKey + startTimeLocal
+        {
+            "activityName": "Evening Session",
+            "startTimeLocal": "2026-12-18 20:48:49",
+            "activityType": {"typeId": 217, "typeKey": "basketball", "parentTypeId": 206},
+        },
+        # Matched via activityName + startTimeGMT fallback
+        {
+            "activityName": "Pickup Basketball",
+            "startTimeGMT": "2026-12-20 19:00:00",
+            "activityType": {"typeKey": "other"},
+        },
+        # Matched via calendarDate fallback
+        {
+            "activityName": "Basketball",
+            "calendarDate": "2026-12-21",
+        },
+        # Out-of-range dates filtered out
+        {
+            "activityName": "Basketball",
+            "startTimeLocal": "2026-12-16 20:00:00",
+            "activityType": {"typeKey": "basketball"},
+        },
+        {
+            "activityName": "Basketball",
+            "startTimeLocal": "2026-12-24 20:00:00",
+            "activityType": {"typeKey": "basketball"},
+        },
+        # Missing date and non-basketball / non-dict entries ignored
+        {"activityName": "Basketball"},
+        {"activityName": "Running", "startTimeLocal": "2026-12-19 07:00:00"},
+        "not-a-dict",
+    ]
+    assert extract_garmin_basketball_dates(
+        payload,
+        start_date=date(2026, 12, 17),
+        end_date=date(2026, 12, 23),
+    ) == {date(2026, 12, 18), date(2026, 12, 20), date(2026, 12, 21)}
+
+    wrapped = {
+        "data": [
+            {
+                "startTimeLocal": "2026-12-18 20:48:49",
+                "activityType": {"typeKey": "basketball"},
+            }
+        ]
+    }
+    assert extract_garmin_basketball_dates(wrapped) == {date(2026, 12, 18)}
+    assert extract_garmin_basketball_dates({"unexpected": 1}) == set()
 
 
 def test_extract_withings_body_comp_uses_first_weigh_in_of_day_and_parses_all_fields() -> None:
@@ -226,6 +294,22 @@ def test_fetch_daily_health_metrics_merges_garmin_and_withings() -> None:
                 ]
             }
 
+        def search_activities(
+            self,
+            *,
+            start: int = 0,
+            limit: int = 50,
+            start_date: date | None = None,
+            end_date: date | None = None,
+        ) -> list[dict[str, Any]]:
+            return [
+                {
+                    "activityName": "Basketball",
+                    "startTimeLocal": "2026-12-22 20:48:49",
+                    "activityType": {"typeId": 217, "typeKey": "basketball"},
+                }
+            ]
+
     class FakeWithings:
         def get_body_measurements(self, start: date, end: date) -> dict[str, Any]:
             ts = int(datetime(2026, 12, 22, 7, 0, tzinfo=UTC).timestamp())
@@ -268,6 +352,7 @@ def test_fetch_daily_health_metrics_merges_garmin_and_withings() -> None:
         awake_sleep_seconds=300,
         sleep_score=84,
         resting_hr=50,
+        basketball_done=True,
         steps=8100,
         weight_kg=80.0,
         body_fat_pct=18.0,
@@ -276,12 +361,16 @@ def test_fetch_daily_health_metrics_merges_garmin_and_withings() -> None:
         bone_mass_kg=3.6,
     )
     assert rows[0].to_dict()["date"] == "2026-12-22"
+    assert rows[0].to_dict()["basketball_done"] is True
     assert rows[1].resting_hr == 51
+    assert rows[1].basketball_done is None
     assert rows[1].steps == 5400
     assert rows[1].weight_kg is None
 
     table = format_daily_metrics_table(rows)
     assert "Daily Health Metrics — 2026-12-22 to 2026-12-23" in table
+    assert "Basketball" in table
+    assert "Yes" in table
     assert "7h 30m" in table
     assert "50 bpm" in table
     assert "8,100" in table
@@ -289,6 +378,77 @@ def test_fetch_daily_health_metrics_merges_garmin_and_withings() -> None:
     assert "18.00%" in table
     assert "62.00" in table
     assert "3.60" in table
+
+
+def test_fetch_daily_health_metrics_paginates_activities_and_handles_edge_pages() -> None:
+    seen_starts: list[int] = []
+
+    class PaginatedGarmin:
+        def get_daily_sleep_summaries(self, start: date, end: date) -> list[dict[str, Any]]:
+            return []
+
+        def get_daily_summaries(self, start: date, end: date) -> list[dict[str, Any]]:
+            return []
+
+        def search_activities(
+            self,
+            *,
+            start: int = 0,
+            limit: int = 50,
+            start_date: date | None = None,
+            end_date: date | None = None,
+        ) -> Any:
+            seen_starts.append(start)
+            if start == 0:
+                # Full page of 50 items triggers a second page fetch.
+                return [
+                    {"activityName": "Run", "startTimeLocal": "2026-12-17 08:00:00"}
+                    for _ in range(limit)
+                ]
+            return {
+                "data": [
+                    {
+                        "activityName": "Basketball",
+                        "startTimeLocal": "2026-12-18 20:48:49",
+                        "activityType": {"typeKey": "basketball"},
+                    }
+                ]
+            }
+
+    rows = fetch_daily_health_metrics(
+        start_date=date(2026, 12, 17),
+        end_date=date(2026, 12, 18),
+        garmin_client=PaginatedGarmin(),
+    )
+    assert seen_starts == [0, 50]
+    assert rows[0].basketball_done is None
+    assert rows[1].basketball_done is True
+
+    class EmptyAndBadPageGarmin:
+        def __init__(self, payload: Any) -> None:
+            self._payload = payload
+
+        def get_daily_sleep_summaries(self, start: date, end: date) -> list[dict[str, Any]]:
+            return []
+
+        def get_daily_summaries(self, start: date, end: date) -> list[dict[str, Any]]:
+            return []
+
+        def search_activities(self, **kwargs: Any) -> Any:
+            return self._payload
+
+    for payload in ([], None):
+        empty_rows = fetch_daily_health_metrics(
+            start_date=date(2026, 12, 18),
+            end_date=date(2026, 12, 18),
+            garmin_client=EmptyAndBadPageGarmin(payload),
+        )
+        assert empty_rows[0].basketball_done is None
+
+    table = format_daily_metrics_table(
+        [DailyHealthMetrics(calendar_date=date(2026, 12, 18), basketball_done=False)]
+    )
+    assert "No" in table
 
 
 def test_fetch_daily_health_metrics_validation_and_empty_table() -> None:

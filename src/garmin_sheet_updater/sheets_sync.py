@@ -27,6 +27,7 @@ SLEEP_HEADER = "Sleep (hrs)"
 RESTING_HR_HEADER = "Resting HR (bpm)"
 SLEEP_SCORE_HEADER = "Sleep Score"
 BODY_FAT_HEADER = "Body Fat (%)"
+BASKETBALL_DONE_HEADER = "Basketball Done?"
 
 METRIC_HEADERS: tuple[str, ...] = (
     WEIGHT_HEADER,
@@ -36,6 +37,7 @@ METRIC_HEADERS: tuple[str, ...] = (
     SLEEP_SCORE_HEADER,
     BODY_FAT_HEADER,
 )
+OPTIONAL_METRIC_HEADERS: tuple[str, ...] = (BASKETBALL_DONE_HEADER,)
 REQUIRED_HEADERS: tuple[str, ...] = (DATE_HEADER, *METRIC_HEADERS)
 
 RETRYABLE_HTTP_STATUS_CODES: frozenset[int] = frozenset({429, 500, 502, 503, 504})
@@ -221,6 +223,9 @@ def metric_row_to_sheet_values(row: DailyHealthMetrics) -> dict[str, int | float
     if not _is_missing_value(row.body_fat_pct):
         assert row.body_fat_pct is not None
         values[BODY_FAT_HEADER] = f"{float(row.body_fat_pct):.2f}%"
+
+    if row.basketball_done is True:
+        values[BASKETBALL_DONE_HEADER] = "Yes"
 
     return values
 
@@ -489,7 +494,9 @@ def plan_sheet_sync(
         row_changed = day in created_date_set
 
         for header, new_value in mapped_values.items():
-            col_idx = snapshot.header_map[header]
+            col_idx = snapshot.header_map.get(header)
+            if col_idx is None:
+                continue
             existing_val = _get_cell(snapshot.rows_by_number, row_num, col_idx)
             a1 = make_cell_a1(snapshot.sheet_tab, row_num, col_idx)
 
