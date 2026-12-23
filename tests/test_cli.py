@@ -223,6 +223,22 @@ def test_cli_fetch_merged_text_json_and_output(
         def get_daily_summaries(self, start: date, end: date) -> dict[str, Any]:
             return {"data": [{"calendarDate": "2026-12-22", "heartRate": {"restingValue": 52}}]}
 
+        def search_activities(
+            self,
+            *,
+            start: int = 0,
+            limit: int = 50,
+            start_date: date | None = None,
+            end_date: date | None = None,
+        ) -> list[dict[str, Any]]:
+            return [
+                {
+                    "activityName": "Basketball",
+                    "startTimeLocal": "2026-12-22 20:48:49",
+                    "activityType": {"typeKey": "basketball"},
+                }
+            ]
+
         def close(self) -> None:
             self.closed = True
 
@@ -294,6 +310,7 @@ def test_cli_fetch_merged_text_json_and_output(
     text_out = capsys.readouterr().out
     assert "7h 00m" in text_out
     assert "52 bpm" in text_out
+    assert "Yes" in text_out
     assert "9,100" in text_out
     assert "81.50" in text_out
     assert f"Saved daily metrics to {out_path}" in text_out

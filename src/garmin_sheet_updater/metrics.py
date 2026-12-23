@@ -1,4 +1,4 @@
-"""Unified daily health metrics combining Garmin (sleep, resting HR) and Withings (steps, body)."""
+"""Unified daily health metrics combining Garmin (sleep, resting HR, activities) and Withings."""
 
 from __future__ import annotations
 
@@ -9,6 +9,8 @@ from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from garmin_sheet_updater.withings_client import WithingsMeasureType, scale_withings_measure
+
+ACTIVITIES_PAGE_SIZE = 50
 
 BODY_MEASURE_FIELD_MAP: dict[int, str] = {
     int(WithingsMeasureType.WEIGHT): "weight_kg",
@@ -32,6 +34,7 @@ class DailyHealthMetrics:
     awake_sleep_seconds: int | None = None
     sleep_score: int | None = None
     resting_hr: int | None = None
+    basketball_done: bool | None = None
     # Withings
     steps: int | None = None
     weight_kg: float | None = None
@@ -51,6 +54,7 @@ class DailyHealthMetrics:
             "awake_sleep_seconds": self.awake_sleep_seconds,
             "sleep_score": self.sleep_score,
             "resting_hr": self.resting_hr,
+            "basketball_done": self.basketball_done,
             "steps": self.steps,
             "weight_kg": self.weight_kg,
             "body_fat_pct": self.body_fat_pct,
@@ -136,6 +140,86 @@ def extract_garmin_resting_hr_by_date(payload: Any) -> dict[date, int | None]:
             resting = _optional_int(entry.get("restingHeartRate"))
         by_date[day] = resting
     return by_date
+
+
+def is_basketball_activity(activity: Mapping[str, Any]) -> bool:
+    """Return True if a Garmin activity summary represents a basketball session."""
+    activity_type = activity.get("activityType")
+    if isinstance(activity_type, Mapping):
+        type_key = activity_type.get("typeKey")
+        if isinstance(type_key, str) and "basketball" in type_key.lower():
+            return True
+    elif isinstance(activity_type, str) and "basketball" in activity_type.lower():
+        return True
+
+    activity_name = activity.get("activityName")
+    return isinstance(activity_name, str) and "basketball" in activity_name.lower()
+
+
+def extract_garmin_basketball_dates(
+    payload: Any,
+    *,
+    start_date: date | None = None,
+    end_date: date | None = None,
+) -> set[date]:
+    """Extract local calendar dates with at least one logged Garmin basketball activity."""
+    if isinstance(payload, Mapping) and isinstance(payload.get("data"), list):
+        items = payload["data"]
+    elif isinstance(payload, list):
+        items = payload
+    else:
+        items = []
+
+    basketball_dates: set[date] = set()
+    for entry in items:
+        if not isinstance(entry, Mapping) or not is_basketball_activity(entry):
+            continue
+        day = (
+            _parse_date(entry.get("startTimeLocal"))
+            or _parse_date(entry.get("startTimeGMT"))
+            or _parse_date(entry.get("calendarDate"))
+        )
+        if day is None:
+            continue
+        if start_date is not None and day < start_date:
+            continue
+        if end_date is not None and day > end_date:
+            continue
+        basketball_dates.add(day)
+    return basketball_dates
+
+
+def _fetch_garmin_activities(
+    garmin_client: Any,
+    *,
+    start_date: date,
+    end_date: date,
+    page_size: int = ACTIVITIES_PAGE_SIZE,
+) -> list[Any]:
+    """Fetch all Garmin activities in `[start_date, end_date]` across paginated search results."""
+    activities: list[Any] = []
+    start = 0
+    while True:
+        page = garmin_client.search_activities(
+            start=start,
+            limit=page_size,
+            start_date=start_date,
+            end_date=end_date,
+        )
+        if isinstance(page, Mapping) and isinstance(page.get("data"), list):
+            items = page["data"]
+        elif isinstance(page, list):
+            items = page
+        else:
+            break
+
+        if not items:
+            break
+        activities.extend(items)
+        if len(items) < page_size:
+            break
+        start += len(items)
+    return activities
 
 
 def extract_withings_body_comp_by_date(
@@ -253,11 +337,22 @@ def fetch_daily_health_metrics(
 
     sleep_by_date: dict[date, dict[str, int | None]] = {}
     resting_hr_by_date: dict[date, int | None] = {}
+    basketball_dates: set[date] = set()
     if garmin_client is not None:
         sleep_payload = garmin_client.get_daily_sleep_summaries(start_date, end_date)
         summary_payload = garmin_client.get_daily_summaries(start_date, end_date)
+        activities_payload = _fetch_garmin_activities(
+            garmin_client,
+            start_date=start_date,
+            end_date=end_date,
+        )
         sleep_by_date = extract_garmin_sleep_by_date(sleep_payload)
         resting_hr_by_date = extract_garmin_resting_hr_by_date(summary_payload)
+        basketball_dates = extract_garmin_basketball_dates(
+            activities_payload,
+            start_date=start_date,
+            end_date=end_date,
+        )
 
     body_by_date: dict[date, dict[str, float | None]] = {}
     steps_by_date: dict[date, int] = {}
@@ -291,6 +386,7 @@ def fetch_daily_health_metrics(
                 awake_sleep_seconds=sleep.get("awake_sleep_seconds"),
                 sleep_score=sleep.get("sleep_score"),
                 resting_hr=resting_hr_by_date.get(day),
+                basketball_done=True if day in basketball_dates else None,
                 steps=steps_by_date.get(day),
                 weight_kg=body.get("weight_kg"),
                 body_fat_pct=body.get("body_fat_pct"),
@@ -318,6 +414,14 @@ def _fmt_float(value: float | None, *, suffix: str = "") -> str:
     return f"{value:.2f}{suffix}" if value is not None else "-"
 
 
+def _fmt_bool(value: bool | None) -> str:
+    if value is True:
+        return "Yes"
+    if value is False:
+        return "No"
+    return "-"
+
+
 def format_daily_metrics_table(rows: Sequence[DailyHealthMetrics]) -> str:
     """Format daily health metrics as a readable aligned text table."""
     if not rows:
@@ -328,6 +432,7 @@ def format_daily_metrics_table(rows: Sequence[DailyHealthMetrics]) -> str:
         "Sleep",
         "Score",
         "Resting HR",
+        "Basketball",
         "Steps",
         "Weight (kg)",
         "Body Fat (%)",
@@ -341,6 +446,7 @@ def format_daily_metrics_table(rows: Sequence[DailyHealthMetrics]) -> str:
             _fmt_duration(row.sleep_seconds),
             str(row.sleep_score) if row.sleep_score is not None else "-",
             f"{row.resting_hr} bpm" if row.resting_hr is not None else "-",
+            _fmt_bool(row.basketball_done),
             _fmt_int(row.steps),
             _fmt_float(row.weight_kg),
             _fmt_float(row.body_fat_pct, suffix="%"),

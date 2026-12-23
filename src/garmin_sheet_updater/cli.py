@@ -173,7 +173,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     fetch_parser = subparsers.add_parser(
         "fetch",
-        help="Fetch merged daily metrics (Garmin sleep/resting HR + Withings steps/body comp).",
+        help=(
+            "Fetch merged daily metrics (Garmin sleep/resting HR/activities + "
+            "Withings steps/body comp)."
+        ),
     )
     fetch_parser.add_argument(
         "--days",
