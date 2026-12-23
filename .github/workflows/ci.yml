@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  lint:
+    name: Lint & Typecheck
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Pixi
+        uses: prefix-dev/setup-pixi@v0.11.4
+        with:
+          pixi-version: latest
+          locked: true
+          cache: true
+
+      - name: Ruff lint
+        run: pixi run --locked lint
+
+      - name: Ruff format check
+        run: pixi run --locked format-check
+
+      - name: Type check (ty)
+        run: pixi run --locked typecheck
+
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Pixi
+        uses: prefix-dev/setup-pixi@v0.11.4
+        with:
+          pixi-version: latest
+          locked: true
+          cache: true
+
+      - name: Run pytest with coverage
+        run: pixi run --locked test
