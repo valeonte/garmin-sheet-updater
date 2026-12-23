@@ -321,3 +321,81 @@ def test_cli_fetch_error_paths(capsys: pytest.CaptureFixture[str]) -> None:
             main(["fetch", "--days", bad_days])
         assert exc_info.value.code == 2
         assert "Invalid integer" in capsys.readouterr().err
+
+    exit_code_conflict = main(["fetch", "--date", "2026-12-22", "--start-date", "2026-12-20"])
+    assert exit_code_conflict == 1
+    assert "--date cannot be combined" in capsys.readouterr().err
+
+
+def test_cli_sync_success_dry_run_and_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from garmin_sheet_updater.metrics import DailyHealthMetrics
+    from garmin_sheet_updater.sheets_sync import SheetsSyncError, SyncSummary
+
+    seen_pull: list[tuple[date, date]] = []
+    seen_sync: list[tuple[Any, bool]] = []
+
+    def _fake_pull(args: Any, *, start_date: date, end_date: date) -> list[DailyHealthMetrics]:
+        seen_pull.append((start_date, end_date))
+        return [DailyHealthMetrics(calendar_date=start_date, steps=10500)]
+
+    def _fake_sync(
+        rows: Any,
+        config: Any,
+        *,
+        dry_run: bool = False,
+        logger: Any = None,
+    ) -> SyncSummary:
+        seen_sync.append((config, dry_run))
+        return SyncSummary(
+            spreadsheet_id=config.spreadsheet_id or "",
+            sheet_tab=config.sheet_tab,
+            dry_run=dry_run,
+            created_rows=(),
+            updated_cells=(),
+            updated_dates=(),
+            skipped_dates=(),
+            missing_past_dates=(),
+            formula_protected_cells=(),
+        )
+
+    monkeypatch.setattr("garmin_sheet_updater.cli._pull_metrics", _fake_pull)
+    monkeypatch.setattr("garmin_sheet_updater.cli.sync_metrics_to_sheets", _fake_sync)
+
+    log_dir = tmp_path / "logs"
+    sa_file = tmp_path / "sa.json"
+    sa_file.write_text("{}", encoding="utf-8")
+
+    exit_code = main(
+        [
+            "sync",
+            "--date",
+            "2026-12-22",
+            "--dry-run",
+            "--sheet-id",
+            "sheet-xyz",
+            "--service-account-file",
+            str(sa_file),
+            "--tab",
+            "Daily Dashboard",
+            "--log-dir",
+            str(log_dir),
+        ]
+    )
+    assert exit_code == 0
+    assert seen_pull == [(date(2026, 12, 22), date(2026, 12, 22))]
+    assert seen_sync[0][0].spreadsheet_id == "sheet-xyz"
+    assert seen_sync[0][1] is True
+    assert list(log_dir.glob("sync-*.log"))
+
+    # Error path logs to stderr and returns exit code 1.
+    def _fail_sync(*args: Any, **kwargs: Any) -> SyncSummary:
+        raise SheetsSyncError("sheet boom")
+
+    monkeypatch.setattr("garmin_sheet_updater.cli.sync_metrics_to_sheets", _fail_sync)
+    exit_code_err = main(["sync", "--days", "3", "--no-log-file", "--sheet-id", "sheet-xyz"])
+    assert exit_code_err == 1
+    assert "Sync failed: sheet boom" in capsys.readouterr().err

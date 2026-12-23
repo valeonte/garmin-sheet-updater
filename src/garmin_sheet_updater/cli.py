@@ -1,4 +1,4 @@
-"""Command-line interface for exploring and fetching Garmin + Withings health metrics."""
+"""Command-line interface for exploring, fetching, and syncing Garmin + Withings health metrics."""
 
 from __future__ import annotations
 
@@ -10,7 +10,12 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
-from garmin_sheet_updater.config import load_garmin_config, load_withings_config
+from garmin_sheet_updater.config import (
+    load_garmin_config,
+    load_google_sheets_config,
+    load_sync_log_dir,
+    load_withings_config,
+)
 from garmin_sheet_updater.explorer import (
     AVAILABLE_CATEGORIES,
     explore_metrics,
@@ -23,9 +28,18 @@ from garmin_sheet_updater.garmin_client import (
     authenticate,
     list_available_api_methods,
 )
+from garmin_sheet_updater.logging_utils import (
+    DEFAULT_LOG_RETENTION_DAYS,
+    configure_sync_logger,
+)
 from garmin_sheet_updater.metrics import (
+    DailyHealthMetrics,
     fetch_daily_health_metrics,
     format_daily_metrics_table,
+)
+from garmin_sheet_updater.sheets_sync import (
+    SheetsSyncError,
+    sync_metrics_to_sheets,
 )
 from garmin_sheet_updater.withings_client import (
     WithingsApiError,
@@ -57,7 +71,7 @@ def build_parser() -> argparse.ArgumentParser:
     """Build the top-level CLI argument parser."""
     parser = argparse.ArgumentParser(
         prog="garmin-explore",
-        description="Explore and fetch Garmin Connect and Withings health metrics.",
+        description="Explore, fetch, and sync Garmin Connect and Withings health metrics.",
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
@@ -168,6 +182,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="Number of days ending on --end-date when --start-date is omitted (default: 7).",
     )
     fetch_parser.add_argument(
+        "--date",
+        dest="target_date",
+        type=_parse_iso_date,
+        default=None,
+        help="Single target date in YYYY-MM-DD format (mutually exclusive with start/end date).",
+    )
+    fetch_parser.add_argument(
         "--start-date",
         type=_parse_iso_date,
         default=None,
@@ -213,6 +234,97 @@ def build_parser() -> argparse.ArgumentParser:
         "--force-refresh-token",
         action="store_true",
         help="Force-refresh cached Garmin/Withings tokens before fetching.",
+    )
+
+    sync_parser = subparsers.add_parser(
+        "sync",
+        help="Pull Garmin + Withings daily metrics and update the Google Sheet Daily Dashboard.",
+    )
+    sync_parser.add_argument(
+        "--days",
+        type=_parse_positive_int,
+        default=7,
+        help="Number of days ending on --end-date when --date/--start-date omitted (default: 7).",
+    )
+    sync_parser.add_argument(
+        "--date",
+        dest="target_date",
+        type=_parse_iso_date,
+        default=None,
+        help="Single target date in YYYY-MM-DD format (mutually exclusive with start/end date).",
+    )
+    sync_parser.add_argument(
+        "--start-date",
+        type=_parse_iso_date,
+        default=None,
+        help="Start date in YYYY-MM-DD format (inclusive).",
+    )
+    sync_parser.add_argument(
+        "--end-date",
+        type=_parse_iso_date,
+        default=None,
+        help="End date in YYYY-MM-DD format (inclusive; defaults to today).",
+    )
+    sync_parser.add_argument(
+        "--source",
+        choices=("all", "garmin", "withings"),
+        default="all",
+        help="Which data source(s) to query before updating Google Sheets (default: all).",
+    )
+    sync_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Log planned Google Sheets updates without writing anything.",
+    )
+    sync_parser.add_argument(
+        "--env-file",
+        type=Path,
+        default=None,
+        help="Path to a .env file with Garmin, Withings, and Google Sheets settings.",
+    )
+    sync_parser.add_argument(
+        "--api-key-file",
+        type=Path,
+        default=None,
+        help="Explicit path to a file containing your Garmin Personal API key.",
+    )
+    sync_parser.add_argument(
+        "--force-refresh-token",
+        action="store_true",
+        help="Force-refresh cached Garmin/Withings tokens before fetching.",
+    )
+    sync_parser.add_argument(
+        "--sheet-id",
+        default=None,
+        help="Google Spreadsheet ID (overrides GOOGLE_SHEET_ID).",
+    )
+    sync_parser.add_argument(
+        "--service-account-file",
+        type=Path,
+        default=None,
+        help="Path to Google Service Account JSON key (overrides GOOGLE_SERVICE_ACCOUNT_FILE).",
+    )
+    sync_parser.add_argument(
+        "--tab",
+        default=None,
+        help="Worksheet tab name (overrides GOOGLE_SHEET_TAB; default: Daily Dashboard).",
+    )
+    sync_parser.add_argument(
+        "--log-dir",
+        type=Path,
+        default=None,
+        help="Directory for daily sync log files (default: ~/logs/garmin-sheet-updater).",
+    )
+    sync_parser.add_argument(
+        "--log-retention-days",
+        type=_parse_positive_int,
+        default=DEFAULT_LOG_RETENTION_DAYS,
+        help="Number of days of daily sync logs to retain before pruning (default: 30).",
+    )
+    sync_parser.add_argument(
+        "--no-log-file",
+        action="store_true",
+        help="Disable writing to the daily sync log file (console logging only).",
     )
 
     return parser
@@ -304,6 +416,12 @@ def _cmd_withings_auth(
 
 
 def _resolve_date_range(args: argparse.Namespace) -> tuple[date, date]:
+    target_date: date | None = getattr(args, "target_date", None)
+    if target_date is not None:
+        if args.start_date is not None or args.end_date is not None:
+            raise ValueError("--date cannot be combined with --start-date or --end-date.")
+        return target_date, target_date
+
     end_date: date = args.end_date or date.today()
     start_date: date = args.start_date or (end_date - timedelta(days=args.days - 1))
     if end_date < start_date:
@@ -314,9 +432,12 @@ def _resolve_date_range(args: argparse.Namespace) -> tuple[date, date]:
     return start_date, end_date
 
 
-def _cmd_fetch(args: argparse.Namespace) -> int:
-    start_date, end_date = _resolve_date_range(args)
-
+def _pull_metrics(
+    args: argparse.Namespace,
+    *,
+    start_date: date,
+    end_date: date,
+) -> list[DailyHealthMetrics]:
     garmin_client: Any | None = None
     withings_client: Any | None = None
 
@@ -334,7 +455,7 @@ def _cmd_fetch(args: argparse.Namespace) -> int:
             if args.force_refresh_token:
                 withings_client.ensure_access_token(force_refresh=True)
 
-        rows = fetch_daily_health_metrics(
+        return fetch_daily_health_metrics(
             start_date=start_date,
             end_date=end_date,
             garmin_client=garmin_client,
@@ -346,6 +467,11 @@ def _cmd_fetch(args: argparse.Namespace) -> int:
                 close_fn = getattr(client, "close", None)
                 if callable(close_fn):
                     close_fn()
+
+
+def _cmd_fetch(args: argparse.Namespace) -> int:
+    start_date, end_date = _resolve_date_range(args)
+    rows = _pull_metrics(args, start_date=start_date, end_date=end_date)
 
     payload = {
         "start_date": start_date.isoformat(),
@@ -368,6 +494,48 @@ def _cmd_fetch(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_sync(args: argparse.Namespace) -> int:
+    resolved_log_dir: Path | None = None
+    if not args.no_log_file:
+        resolved_log_dir = load_sync_log_dir(env_file=args.env_file, log_dir=args.log_dir)
+
+    with configure_sync_logger(
+        log_dir=resolved_log_dir,
+        retention_days=args.log_retention_days,
+    ) as (logger, log_file):
+        try:
+            start_date, end_date = _resolve_date_range(args)
+            sheets_config = load_google_sheets_config(
+                env_file=args.env_file,
+                service_account_file=args.service_account_file,
+                spreadsheet_id=args.sheet_id,
+                sheet_tab=args.tab,
+            )
+            logger.info(
+                "Starting sync for %s to %s (source=%s, tab=%r, dry_run=%s%s).",
+                start_date.isoformat(),
+                end_date.isoformat(),
+                args.source,
+                sheets_config.sheet_tab,
+                args.dry_run,
+                f", log_file={log_file}" if log_file is not None else "",
+            )
+
+            rows = _pull_metrics(args, start_date=start_date, end_date=end_date)
+            logger.info("Fetched %d daily metric row(s) from source=%s.", len(rows), args.source)
+
+            sync_metrics_to_sheets(
+                rows,
+                sheets_config,
+                dry_run=args.dry_run,
+                logger=logger,
+            )
+            return 0
+        except (GarminAuthError, WithingsApiError, SheetsSyncError, ValueError) as exc:
+            logger.error("Sync failed: %s", exc)
+            return 1
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI entry point."""
     parser = build_parser()
@@ -382,8 +550,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _cmd_withings_auth(args)
         if args.command == "fetch":
             return _cmd_fetch(args)
+        if args.command == "sync":
+            return _cmd_sync(args)
         return _cmd_explore(args)
-    except (GarminAuthError, WithingsApiError, ValueError) as exc:
+    except (GarminAuthError, WithingsApiError, SheetsSyncError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
