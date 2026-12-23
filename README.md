@@ -1,10 +1,11 @@
 # garmin-sheet-updater
 
-Pull health, fitness, and training metrics from the official [Garmin Connect Personal API](https://developer.garmin.com/gc-developer-program/personal/personal-api) periodically and update a Google Sheet.
+Pull daily health and fitness metrics from the official [Garmin Connect Personal API](https://developer.garmin.com/gc-developer-program/personal/personal-api) and the [Withings Health API](https://developer.withings.com/) and update a Google Sheet.
 
-## Current Stage: Phase 1 — Garmin Metrics Exploration
+## Metric Sources
 
-Before designing the Google Sheets schema and sync schedule, this repository provides a CLI and Python toolkit powered by Garmin's official [`garmin-connect-personal-api-python`](https://github.com/garmin/connect-personal-api-python) client to discover available Personal API endpoints, probe your account for a given date, and save a raw JSON snapshot of returned payloads.
+- **Garmin Connect Personal API:** Sleep (total duration, stages, score) and Resting Heart Rate.
+- **Withings API (OAuth 2.0):** Daily steps and body composition (weight, body fat %, fat mass, muscle mass, bone mass — using the **first** weigh-in of the day when multiple weigh-ins occur).
 
 ## Setup
 
@@ -14,6 +15,9 @@ Requires [Pixi](https://pixi.sh/).
    ```bash
    pixi install
    ```
+
+### Garmin Connect Personal API
+
 2. Generate a Personal API key in Garmin Connect:
    - Open https://connect.garmin.com/app/settings/personalApiToken
    - Click **Create Key**, accept the terms, choose an expiration (30 days to 1 year), and copy the key (shown once).
@@ -31,6 +35,37 @@ Requires [Pixi](https://pixi.sh/).
      ```
 
 Short-lived bearer tokens exchanged from your Personal API key are cached automatically at `~/.config/garmin/connect-personal-api-bearer-token.json` (configurable via `GARMIN_PERSONAL_API_TOKEN_CACHE`).
+
+### Withings API (OAuth 2.0)
+
+1. Create an application at https://developer.withings.com/ and note your **Client ID**, **Client Secret**, and registered **Callback URI**.
+2. Add them to `.env` (or export them in your shell):
+   ```bash
+   WITHINGS_CLIENT_ID=...
+   WITHINGS_CLIENT_SECRET=...
+   WITHINGS_CALLBACK_URI=https://your-registered-callback-url
+   ```
+3. Run the one-time OAuth authorization flow:
+   ```bash
+   pixi run withings-auth
+   ```
+   Open the printed URL in your browser, approve access (`user.metrics` and `user.activity`), and paste the full redirected URL (or just the `code` query value) back into the prompt. Tokens are saved atomically (`chmod 600`) to `~/.config/withings/oauth-tokens.json` (configurable via `WITHINGS_TOKEN_CACHE`), and rotating refresh tokens are updated automatically on every refresh.
+
+## Fetching Merged Daily Metrics
+
+Fetch the last 7 days of merged Garmin + Withings metrics:
+
+```bash
+pixi run fetch -- --days 7
+```
+
+Query a specific date range, a single source, or export JSON:
+
+```bash
+pixi run fetch -- --start-date 2026-12-17 --end-date 2026-12-23
+pixi run fetch -- --source withings --days 14
+pixi run fetch -- --days 7 --json --output data/daily_metrics.json
+```
 
 ## Exploring Available Garmin Metrics
 

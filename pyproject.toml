@@ -11,6 +11,7 @@ requires-python = ">=3.12"
 dependencies = [
     "garmin-connect-personal-api-python>=1.1.0",
     "python-dotenv>=1.0.1",
+    "requests>=2.31.0",
 ]
 
 [project.scripts]
@@ -53,6 +54,8 @@ check = { depends-on = ["lint", "format-check", "typecheck", "test"] }
 explore = "garmin-explore explore"
 list-probes = "garmin-explore list-probes"
 list-methods = "garmin-explore list-methods"
+withings-auth = "garmin-explore withings-auth"
+fetch = "garmin-explore fetch"
 
 # ---------------------------------------------------------------------------
 # Ruff

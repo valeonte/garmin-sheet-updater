@@ -1,15 +1,16 @@
-"""Command-line interface for exploring Garmin Connect Personal API metrics."""
+"""Command-line interface for exploring and fetching Garmin + Withings health metrics."""
 
 from __future__ import annotations
 
 import argparse
 import json
 import sys
-from collections.abc import Sequence
-from datetime import date
+from collections.abc import Callable, Sequence
+from datetime import date, timedelta
 from pathlib import Path
+from typing import Any
 
-from garmin_sheet_updater.config import load_garmin_config
+from garmin_sheet_updater.config import load_garmin_config, load_withings_config
 from garmin_sheet_updater.explorer import (
     AVAILABLE_CATEGORIES,
     explore_metrics,
@@ -22,6 +23,15 @@ from garmin_sheet_updater.garmin_client import (
     authenticate,
     list_available_api_methods,
 )
+from garmin_sheet_updater.metrics import (
+    fetch_daily_health_metrics,
+    format_daily_metrics_table,
+)
+from garmin_sheet_updater.withings_client import (
+    WithingsApiError,
+    WithingsClient,
+    build_authorize_url,
+)
 
 
 def _parse_iso_date(value: str) -> date:
@@ -31,17 +41,29 @@ def _parse_iso_date(value: str) -> date:
         raise argparse.ArgumentTypeError(f"Invalid date '{value}'. Expected YYYY-MM-DD.") from exc
 
 
+def _parse_positive_int(value: str) -> int:
+    try:
+        parsed = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(
+            f"Invalid integer '{value}'. Expected a positive integer."
+        ) from exc
+    if parsed <= 0:
+        raise argparse.ArgumentTypeError(f"Invalid integer '{value}'. Expected a positive integer.")
+    return parsed
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the top-level CLI argument parser."""
     parser = argparse.ArgumentParser(
         prog="garmin-explore",
-        description="Explore available Garmin Connect Personal API metrics before sheet sync.",
+        description="Explore and fetch Garmin Connect and Withings health metrics.",
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     list_probes_parser = subparsers.add_parser(
         "list-probes",
-        help="List built-in metric probes without calling the Garmin Personal API.",
+        help="List built-in Garmin metric probes without calling the API.",
     )
     list_probes_parser.add_argument(
         "--category",
@@ -63,7 +85,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     explore_parser = subparsers.add_parser(
         "explore",
-        help="Authenticate with a Personal API key and probe metrics for a given date.",
+        help="Authenticate with a Garmin Personal API key and probe metrics for a given date.",
     )
     explore_parser.add_argument(
         "--date",
@@ -100,7 +122,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--env-file",
         type=Path,
         default=None,
-        help="Path to a .env file with Personal API settings.",
+        help="Path to a .env file with API settings.",
     )
     explore_parser.add_argument(
         "--api-key-file",
@@ -112,6 +134,85 @@ def build_parser() -> argparse.ArgumentParser:
         "--force-refresh-token",
         action="store_true",
         help="Ignore any cached bearer token and exchange the API key for a fresh token.",
+    )
+
+    withings_auth_parser = subparsers.add_parser(
+        "withings-auth",
+        help="Authorize Withings OAuth 2.0 and cache access + rotating refresh tokens.",
+    )
+    withings_auth_parser.add_argument(
+        "--env-file",
+        type=Path,
+        default=None,
+        help="Path to a .env file with Withings OAuth settings.",
+    )
+    withings_auth_parser.add_argument(
+        "--code",
+        default=None,
+        help="Authorization code or full redirected callback URL (skips interactive prompt).",
+    )
+    withings_auth_parser.add_argument(
+        "--print-url-only",
+        action="store_true",
+        help="Print the Withings authorization URL and exit without prompting.",
+    )
+
+    fetch_parser = subparsers.add_parser(
+        "fetch",
+        help="Fetch merged daily metrics (Garmin sleep/resting HR + Withings steps/body comp).",
+    )
+    fetch_parser.add_argument(
+        "--days",
+        type=_parse_positive_int,
+        default=7,
+        help="Number of days ending on --end-date when --start-date is omitted (default: 7).",
+    )
+    fetch_parser.add_argument(
+        "--start-date",
+        type=_parse_iso_date,
+        default=None,
+        help="Start date in YYYY-MM-DD format (inclusive).",
+    )
+    fetch_parser.add_argument(
+        "--end-date",
+        type=_parse_iso_date,
+        default=None,
+        help="End date in YYYY-MM-DD format (inclusive; defaults to today).",
+    )
+    fetch_parser.add_argument(
+        "--source",
+        choices=("all", "garmin", "withings"),
+        default="all",
+        help="Which data source(s) to query (default: all).",
+    )
+    fetch_parser.add_argument(
+        "--json",
+        dest="as_json",
+        action="store_true",
+        help="Print merged daily metrics as JSON.",
+    )
+    fetch_parser.add_argument(
+        "--output",
+        type=Path,
+        default=None,
+        help="Optional path to save merged daily metrics JSON.",
+    )
+    fetch_parser.add_argument(
+        "--env-file",
+        type=Path,
+        default=None,
+        help="Path to a .env file with Garmin/Withings API settings.",
+    )
+    fetch_parser.add_argument(
+        "--api-key-file",
+        type=Path,
+        default=None,
+        help="Explicit path to a file containing your Garmin Personal API key.",
+    )
+    fetch_parser.add_argument(
+        "--force-refresh-token",
+        action="store_true",
+        help="Force-refresh cached Garmin/Withings tokens before fetching.",
     )
 
     return parser
@@ -171,6 +272,102 @@ def _cmd_explore(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_withings_auth(
+    args: argparse.Namespace,
+    *,
+    input_fn: Callable[[str], str] | None = None,
+) -> int:
+    config = load_withings_config(env_file=args.env_file)
+    auth_url, state = build_authorize_url(config)
+
+    if args.print_url_only:
+        print(auth_url)
+        return 0
+
+    expected_state: str | None = None
+    code_or_url = args.code
+    if code_or_url is None:
+        print("Open this URL in your browser to authorize Withings access:\n")
+        print(f"  {auth_url}\n")
+        print("After approving, copy the full redirected URL (or just the 'code' value).")
+        reader = input_fn if input_fn is not None else input
+        code_or_url = reader("Redirected URL or authorization code: ")
+        expected_state = state
+
+    with WithingsClient(config) as client:
+        token = client.exchange_authorization_code(code_or_url, expected_state=expected_state)
+
+    print(f"Authorized Withings account (userid={token.userid or 'unknown'}).")
+    print(f"Scopes: {token.scope or 'default'}")
+    print(f"Saved OAuth tokens to {config.token_cache_file}")
+    return 0
+
+
+def _resolve_date_range(args: argparse.Namespace) -> tuple[date, date]:
+    end_date: date = args.end_date or date.today()
+    start_date: date = args.start_date or (end_date - timedelta(days=args.days - 1))
+    if end_date < start_date:
+        raise ValueError(
+            f"end-date ({end_date.isoformat()}) must be on or after "
+            f"start-date ({start_date.isoformat()})."
+        )
+    return start_date, end_date
+
+
+def _cmd_fetch(args: argparse.Namespace) -> int:
+    start_date, end_date = _resolve_date_range(args)
+
+    garmin_client: Any | None = None
+    withings_client: Any | None = None
+
+    try:
+        if args.source in ("all", "garmin"):
+            garmin_config = load_garmin_config(
+                env_file=args.env_file,
+                api_key_file=args.api_key_file,
+            )
+            garmin_client = authenticate(garmin_config, force_refresh=args.force_refresh_token)
+
+        if args.source in ("all", "withings"):
+            withings_config = load_withings_config(env_file=args.env_file)
+            withings_client = WithingsClient(withings_config)
+            if args.force_refresh_token:
+                withings_client.ensure_access_token(force_refresh=True)
+
+        rows = fetch_daily_health_metrics(
+            start_date=start_date,
+            end_date=end_date,
+            garmin_client=garmin_client,
+            withings_client=withings_client,
+        )
+    finally:
+        for client in (garmin_client, withings_client):
+            if client is not None:
+                close_fn = getattr(client, "close", None)
+                if callable(close_fn):
+                    close_fn()
+
+    payload = {
+        "start_date": start_date.isoformat(),
+        "end_date": end_date.isoformat(),
+        "source": args.source,
+        "rows": [row.to_dict() for row in rows],
+    }
+
+    if args.output is not None:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
+    if args.as_json:
+        print(json.dumps(payload, indent=2))
+    else:
+        print(format_daily_metrics_table(rows))
+        if args.output is not None:
+            print(f"\nSaved daily metrics to {args.output}")
+
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI entry point."""
     parser = build_parser()
@@ -181,8 +378,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _cmd_list_probes(args.category)
         if args.command == "list-methods":
             return _cmd_list_methods(args.name_filter)
+        if args.command == "withings-auth":
+            return _cmd_withings_auth(args)
+        if args.command == "fetch":
+            return _cmd_fetch(args)
         return _cmd_explore(args)
-    except (GarminAuthError, ValueError) as exc:
+    except (GarminAuthError, WithingsApiError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
