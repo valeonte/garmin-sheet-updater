@@ -1,0 +1,116 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "garmin-sheet-updater"
+version = "0.1.0"
+description = "Periodically pull metrics from Garmin Connect and update a Google Sheet."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "garminconnect>=0.2.25",
+    "python-dotenv>=1.0.1",
+]
+
+[project.scripts]
+garmin-explore = "garmin_sheet_updater.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3.0",
+    "pytest-cov>=6.0.0",
+    "ruff>=0.11.0",
+    "ty>=0.0.1a1",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/garmin_sheet_updater"]
+
+# ---------------------------------------------------------------------------
+# Pixi workspace configuration
+# ---------------------------------------------------------------------------
+[tool.pixi.workspace]
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+
+[tool.pixi.dependencies]
+python = ">=3.12,<3.14"
+
+[tool.pixi.pypi-dependencies]
+garmin-sheet-updater = { path = ".", editable = true }
+
+[tool.pixi.environments]
+default = { features = ["dev"], solve-group = "default" }
+
+[tool.pixi.tasks]
+lint = "ruff check ."
+format = "ruff format ."
+format-check = "ruff format --check ."
+typecheck = "ty check"
+test = "pytest"
+check = { depends-on = ["lint", "format-check", "typecheck", "test"] }
+explore = "garmin-explore explore"
+list-probes = "garmin-explore list-probes"
+list-methods = "garmin-explore list-methods"
+
+# ---------------------------------------------------------------------------
+# Ruff
+# ---------------------------------------------------------------------------
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = [
+    "E",
+    "W",
+    "F",
+    "I",
+    "N",
+    "UP",
+    "B",
+    "C4",
+    "SIM",
+    "PT",
+    "RUF",
+]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+
+# ---------------------------------------------------------------------------
+# ty (Astral type checker)
+# ---------------------------------------------------------------------------
+[tool.ty.environment]
+root = ["./src"]
+
+# ---------------------------------------------------------------------------
+# Pytest & Coverage
+# ---------------------------------------------------------------------------
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["tests"]
+addopts = [
+    "-ra",
+    "--strict-markers",
+    "--strict-config",
+    "--cov=garmin_sheet_updater",
+    "--cov-report=term-missing",
+    "--cov-fail-under=95",
+]
+
+[tool.coverage.run]
+branch = true
+source = ["garmin_sheet_updater"]
+
+[tool.coverage.report]
+show_missing = true
+fail_under = 95
+exclude_lines = [
+    "pragma: no cover",
+    "if TYPE_CHECKING:",
+    "if __name__ == .__main__.:",
+]

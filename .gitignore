@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.eggs/
+
+# Virtual environments & Pixi
+.pixi/
+.venv/
+venv/
+
+# Test & coverage artifacts
+.pytest_cache/
+.coverage
+coverage.xml
+htmlcov/
+.ruff_cache/
+
+# Secrets & local data snapshots
+.env
+.env.*
+!.env.example
+*.json
+!tests/**/*.json
+data/
+.garminconnect/
+garmin_tokens/
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
