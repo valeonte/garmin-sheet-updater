@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import secrets
 import tempfile
@@ -19,6 +20,7 @@ from urllib.parse import parse_qs, urlencode, urlparse
 import requests
 
 from garmin_sheet_updater.config import WithingsConfig
+from garmin_sheet_updater.garmin_client import format_http_error_body
 
 WITHINGS_DEVELOPER_URL = "https://developer.withings.com/"
 WITHINGS_AUTHORIZE_URL = "https://account.withings.com/oauth2_user/authorize2"
@@ -29,6 +31,9 @@ WITHINGS_ACTIVITY_URL = "https://wbsapi.withings.net/v2/measure"
 DEFAULT_WITHINGS_SCOPES: tuple[str, ...] = ("user.metrics", "user.activity")
 TOKEN_EXPIRY_LEEWAY_SECONDS = 60.0
 WITHINGS_INVALID_TOKEN_STATUS = 401
+RETRYABLE_HTTP_STATUS_CODES: frozenset[int] = frozenset({429, 500, 502, 503, 504})
+DEFAULT_MAX_RETRY_ATTEMPTS = 4
+DEFAULT_RETRY_BASE_DELAY_SECONDS = 2.0
 
 
 class WithingsMeasureType(IntEnum):
@@ -233,12 +238,20 @@ class WithingsClient:
         token: WithingsToken | None = None,
         session: Any | None = None,
         clock: Callable[[], float] = time.time,
+        max_retry_attempts: int = DEFAULT_MAX_RETRY_ATTEMPTS,
+        retry_base_delay: float = DEFAULT_RETRY_BASE_DELAY_SECONDS,
+        sleep_fn: Callable[[float], None] = time.sleep,
+        logger: logging.Logger | None = None,
     ) -> None:
         self.config = config
         self._token = token
         self._session = session if session is not None else requests.Session()
         self._owns_session = session is None
         self._clock = clock
+        self._max_retry_attempts = max(1, max_retry_attempts)
+        self._retry_base_delay = retry_base_delay
+        self._sleep_fn = sleep_fn
+        self._logger = logger
 
     def __enter__(self) -> WithingsClient:
         return self
@@ -261,21 +274,54 @@ class WithingsClient:
         headers: Mapping[str, str] | None = None,
         error_cls: type[WithingsApiError] = WithingsApiError,
     ) -> dict[str, Any]:
-        try:
-            response = self._session.post(
-                url,
-                data=dict(data),
-                headers=dict(headers) if headers else None,
-                timeout=self.config.timeout,
-            )
-        except requests.RequestException as exc:
-            raise error_cls(f"Withings HTTP request to {url} failed: {exc}") from exc
+        attempts = self._max_retry_attempts
+        response: Any | None = None
+        for attempt in range(attempts):
+            try:
+                response = self._session.post(
+                    url,
+                    data=dict(data),
+                    headers=dict(headers) if headers else None,
+                    timeout=self.config.timeout,
+                )
+            except requests.RequestException as exc:
+                if attempt + 1 < attempts:
+                    delay = self._retry_base_delay * (2**attempt)
+                    if self._logger is not None:
+                        self._logger.warning(
+                            "Network error during Withings POST %s (%s); "
+                            "retrying in %.1fs (attempt %d/%d).",
+                            url,
+                            exc,
+                            delay,
+                            attempt + 1,
+                            attempts,
+                        )
+                    self._sleep_fn(delay)
+                    continue
+                raise error_cls(f"Withings HTTP request to {url} failed: {exc}") from exc
 
-        if response.status_code >= 400:
-            raise error_cls(
-                f"Withings HTTP {response.status_code} from {url}: {response.text[:300]}"
-            )
+            if response.status_code in RETRYABLE_HTTP_STATUS_CODES and attempt + 1 < attempts:
+                delay = self._retry_base_delay * (2**attempt)
+                if self._logger is not None:
+                    self._logger.warning(
+                        "Transient Withings API error (HTTP %s) from %s; "
+                        "retrying in %.1fs (attempt %d/%d).",
+                        response.status_code,
+                        url,
+                        delay,
+                        attempt + 1,
+                        attempts,
+                    )
+                self._sleep_fn(delay)
+                continue
 
+            if response.status_code >= 400:
+                body_summary = format_http_error_body(response.text)
+                raise error_cls(f"Withings HTTP {response.status_code} from {url}: {body_summary}")
+            break
+
+        assert response is not None
         try:
             payload = response.json()
         except ValueError as exc:

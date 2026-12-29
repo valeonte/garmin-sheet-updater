@@ -2,12 +2,19 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+import logging
+import time
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from garmin_sheet_updater.garmin_client import (
+    DEFAULT_MAX_RETRY_ATTEMPTS,
+    DEFAULT_RETRY_BASE_DELAY_SECONDS,
+    execute_garmin_with_retry,
+)
 from garmin_sheet_updater.withings_client import WithingsMeasureType, scale_withings_measure
 
 ACTIVITIES_PAGE_SIZE = 50
@@ -195,16 +202,27 @@ def _fetch_garmin_activities(
     start_date: date,
     end_date: date,
     page_size: int = ACTIVITIES_PAGE_SIZE,
+    max_retry_attempts: int = DEFAULT_MAX_RETRY_ATTEMPTS,
+    retry_base_delay: float = DEFAULT_RETRY_BASE_DELAY_SECONDS,
+    sleep_fn: Callable[[float], None] = time.sleep,
+    logger: logging.Logger | None = None,
 ) -> list[Any]:
     """Fetch all Garmin activities in `[start_date, end_date]` across paginated search results."""
     activities: list[Any] = []
     start = 0
     while True:
-        page = garmin_client.search_activities(
-            start=start,
-            limit=page_size,
-            start_date=start_date,
-            end_date=end_date,
+        page = execute_garmin_with_retry(
+            lambda current_start=start: garmin_client.search_activities(
+                start=current_start,
+                limit=page_size,
+                start_date=start_date,
+                end_date=end_date,
+            ),
+            operation="search_activities",
+            max_attempts=max_retry_attempts,
+            base_delay=retry_base_delay,
+            sleep_fn=sleep_fn,
+            logger=logger,
         )
         if isinstance(page, Mapping) and isinstance(page.get("data"), list):
             items = page["data"]
@@ -330,6 +348,10 @@ def fetch_daily_health_metrics(
     end_date: date,
     garmin_client: Any | None = None,
     withings_client: Any | None = None,
+    max_retry_attempts: int = DEFAULT_MAX_RETRY_ATTEMPTS,
+    retry_base_delay: float = DEFAULT_RETRY_BASE_DELAY_SECONDS,
+    sleep_fn: Callable[[float], None] = time.sleep,
+    logger: logging.Logger | None = None,
 ) -> list[DailyHealthMetrics]:
     """Fetch and merge daily health metrics from Garmin and/or Withings over a date range."""
     if end_date < start_date:
@@ -339,12 +361,30 @@ def fetch_daily_health_metrics(
     resting_hr_by_date: dict[date, int | None] = {}
     basketball_dates: set[date] = set()
     if garmin_client is not None:
-        sleep_payload = garmin_client.get_daily_sleep_summaries(start_date, end_date)
-        summary_payload = garmin_client.get_daily_summaries(start_date, end_date)
+        sleep_payload = execute_garmin_with_retry(
+            lambda: garmin_client.get_daily_sleep_summaries(start_date, end_date),
+            operation="get_daily_sleep_summaries",
+            max_attempts=max_retry_attempts,
+            base_delay=retry_base_delay,
+            sleep_fn=sleep_fn,
+            logger=logger,
+        )
+        summary_payload = execute_garmin_with_retry(
+            lambda: garmin_client.get_daily_summaries(start_date, end_date),
+            operation="get_daily_summaries",
+            max_attempts=max_retry_attempts,
+            base_delay=retry_base_delay,
+            sleep_fn=sleep_fn,
+            logger=logger,
+        )
         activities_payload = _fetch_garmin_activities(
             garmin_client,
             start_date=start_date,
             end_date=end_date,
+            max_retry_attempts=max_retry_attempts,
+            retry_base_delay=retry_base_delay,
+            sleep_fn=sleep_fn,
+            logger=logger,
         )
         sleep_by_date = extract_garmin_sleep_by_date(sleep_payload)
         resting_hr_by_date = extract_garmin_resting_hr_by_date(summary_payload)

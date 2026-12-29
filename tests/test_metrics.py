@@ -6,6 +6,7 @@ from datetime import UTC, date, datetime
 from typing import Any
 
 import pytest
+from garmin_personal_api import HttpError
 
 from garmin_sheet_updater.metrics import (
     DailyHealthMetrics,
@@ -449,6 +450,58 @@ def test_fetch_daily_health_metrics_paginates_activities_and_handles_edge_pages(
         [DailyHealthMetrics(calendar_date=date(2026, 12, 18), basketball_done=False)]
     )
     assert "No" in table
+
+
+def test_fetch_daily_health_metrics_retries_transient_garmin_errors() -> None:
+    attempts = {"sleep": 0, "summary": 0, "activities": 0}
+    sleeps: list[float] = []
+
+    class FlakyGarmin:
+        def get_daily_sleep_summaries(self, start: date, end: date) -> list[dict[str, Any]]:
+            attempts["sleep"] += 1
+            if attempts["sleep"] == 1:
+                raise HttpError(
+                    status_code=504,
+                    method="GET",
+                    url="https://personal.connectapi.garmin.com/sleep",
+                    response_text="<!DOCTYPE html><title>504</title>",
+                )
+            return [{"calendarDate": "2026-12-22", "sleepTimeSeconds": 25200}]
+
+        def get_daily_summaries(self, start: date, end: date) -> dict[str, Any]:
+            attempts["summary"] += 1
+            if attempts["summary"] == 1:
+                raise HttpError(
+                    status_code=503,
+                    method="GET",
+                    url="https://personal.connectapi.garmin.com/summary",
+                    response_text="Service Unavailable",
+                )
+            return {"data": [{"calendarDate": "2026-12-22", "heartRate": {"restingValue": 49}}]}
+
+        def search_activities(self, **kwargs: Any) -> list[dict[str, Any]]:
+            attempts["activities"] += 1
+            if attempts["activities"] == 1:
+                raise HttpError(
+                    status_code=429,
+                    method="GET",
+                    url="https://personal.connectapi.garmin.com/activities",
+                    response_text="Too Many Requests",
+                )
+            return []
+
+    rows = fetch_daily_health_metrics(
+        start_date=date(2026, 12, 22),
+        end_date=date(2026, 12, 22),
+        garmin_client=FlakyGarmin(),
+        max_retry_attempts=3,
+        retry_base_delay=1.0,
+        sleep_fn=sleeps.append,
+    )
+    assert attempts == {"sleep": 2, "summary": 2, "activities": 2}
+    assert sleeps == [1.0, 1.0, 1.0]
+    assert rows[0].sleep_seconds == 25200
+    assert rows[0].resting_hr == 49
 
 
 def test_fetch_daily_health_metrics_validation_and_empty_table() -> None:

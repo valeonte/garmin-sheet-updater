@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import stat
 from datetime import date
 from pathlib import Path
@@ -398,6 +399,7 @@ def test_date_validation_and_error_paths(tmp_path: Path) -> None:
         token=token,
         session=FakeSession([requests.ConnectionError("offline")]),
         clock=lambda: 1000.0,
+        max_retry_attempts=1,
     )
     with pytest.raises(WithingsApiError, match="HTTP request"):
         net_client.get_daily_activity(date(2026, 12, 22), date(2026, 12, 22))
@@ -408,6 +410,7 @@ def test_date_validation_and_error_paths(tmp_path: Path) -> None:
         token=token,
         session=FakeSession([FakeResponse({}, status_code=500, text="Server Error")]),
         clock=lambda: 1000.0,
+        max_retry_attempts=1,
     )
     with pytest.raises(WithingsApiError, match="HTTP 500"):
         http_err_client.get_daily_activity(date(2026, 12, 22), date(2026, 12, 22))
@@ -471,6 +474,60 @@ def test_parse_token_response_error_paths(tmp_path: Path) -> None:
         client = WithingsClient(config, session=FakeSession([FakeResponse(payload)]))
         with pytest.raises(WithingsAuthError, match=match):
             client.exchange_authorization_code("code-123")
+
+
+def test_post_json_retries_transient_http_and_network_errors(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    config = _make_config(tmp_path)
+    token = WithingsToken(access_token="ok-acc", refresh_token="ok-ref", expires_at=9999.0)
+    sleeps: list[float] = []
+    session = FakeSession(
+        [
+            requests.ReadTimeout("timeout"),
+            FakeResponse({}, status_code=504, text="<!DOCTYPE html><title>504</title>"),
+            FakeResponse(
+                {
+                    "status": 0,
+                    "body": {"activities": [{"date": "2026-12-22", "steps": 7777}], "more": False},
+                }
+            ),
+        ]
+    )
+    logger = logging.getLogger("test.withings.retry")
+    client = WithingsClient(
+        config,
+        token=token,
+        session=session,
+        clock=lambda: 1000.0,
+        max_retry_attempts=4,
+        retry_base_delay=1.0,
+        sleep_fn=sleeps.append,
+        logger=logger,
+    )
+
+    with caplog.at_level(logging.WARNING, logger="test.withings.retry"):
+        activities = client.get_daily_activity(date(2026, 12, 22), date(2026, 12, 22))
+
+    assert activities == [{"date": "2026-12-22", "steps": 7777}]
+    assert sleeps == [1.0, 2.0]
+    assert "Network error" in caplog.text
+    assert "HTTP 504" in caplog.text
+
+    # Non-retryable 400 fails immediately without sleeping.
+    bad_req_sleeps: list[float] = []
+    bad_req_client = WithingsClient(
+        config,
+        token=token,
+        session=FakeSession([FakeResponse({}, status_code=400, text="Bad Request")]),
+        clock=lambda: 1000.0,
+        max_retry_attempts=3,
+        sleep_fn=bad_req_sleeps.append,
+    )
+    with pytest.raises(WithingsApiError, match="HTTP 400"):
+        bad_req_client.get_daily_activity(date(2026, 12, 22), date(2026, 12, 22))
+    assert bad_req_sleeps == []
 
 
 def test_client_closes_owned_session(tmp_path: Path) -> None:

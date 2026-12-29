@@ -100,16 +100,16 @@ pixi run sync -- --date 2026-12-23
 - Looks up the header row containing `Date` and maps columns dynamically by header name (`Weight (kg)`, `Steps`, `Sleep (hrs)`, `Resting HR (bpm)`, `Sleep Score`, `Body Fat (%)`, plus optional `Basketball Done?`).
 - Only writes non-null API values that have changed (sets `Basketball Done?` to `Yes` when a Garmin basketball activity is detected, leaving non-basketball days untouched); never overwrites formula columns or manual columns (`Lifting Done?`, `Notes`).
 - If a date is newer than the last date in `Daily Dashboard`, appends dates one by one chronologically up to the target date, preserving any pre-populated formulas and copying formulas/formatting from the previous date row when extending into uninitialized rows.
-- Batches writes with `spreadsheets.values.batchUpdate` (`USER_ENTERED`) and retries transient HTTP 429/5xx/network errors with exponential backoff.
+- Batches writes with `spreadsheets.values.batchUpdate` (`USER_ENTERED`) and retries transient HTTP 429/5xx/network errors with exponential backoff across Garmin, Withings, and Google Sheets requests.
 - Writes daily timestamped logs to `~/logs/garmin-sheet-updater/sync-YYYY-MM-DD.log` and automatically prunes log files older than 30 days.
 
 ### Example `crontab` Entry
 
-Run every 6 hours (or once every morning at 08:00):
+Run every 6 hours (or once every morning at 09:17). Avoid scheduling on minute `:00` to steer clear of top-of-the-hour API traffic spikes:
 
 ```cron
-# Sync Garmin + Withings metrics to Google Sheets every 6 hours
-0 */6 * * * /home/fistix/repos/garmin-sheet-updater/.pixi/envs/default/bin/garmin-explore sync --days 7 --env-file /home/fistix/repos/garmin-sheet-updater/.env
+# Sync Garmin + Withings metrics to Google Sheets every 6 hours (off minute :00)
+17 */6 * * * /home/fistix/repos/garmin-sheet-updater/.pixi/envs/default/bin/garmin-explore sync --days 7 --env-file /home/fistix/repos/garmin-sheet-updater/.env
 ```
 
 Daily log files are automatically written under `~/logs/garmin-sheet-updater/sync-YYYY-MM-DD.log` and rotated at 30 days (no extra cron redirection required).
