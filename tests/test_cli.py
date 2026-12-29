@@ -355,7 +355,13 @@ def test_cli_sync_success_dry_run_and_error(
     seen_pull: list[tuple[date, date]] = []
     seen_sync: list[tuple[Any, bool]] = []
 
-    def _fake_pull(args: Any, *, start_date: date, end_date: date) -> list[DailyHealthMetrics]:
+    def _fake_pull(
+        args: Any,
+        *,
+        start_date: date,
+        end_date: date,
+        logger: Any = None,
+    ) -> list[DailyHealthMetrics]:
         seen_pull.append((start_date, end_date))
         return [DailyHealthMetrics(calendar_date=start_date, steps=10500)]
 
@@ -416,3 +422,49 @@ def test_cli_sync_success_dry_run_and_error(
     exit_code_err = main(["sync", "--days", "3", "--no-log-file", "--sheet-id", "sheet-xyz"])
     assert exit_code_err == 1
     assert "Sync failed: sheet boom" in capsys.readouterr().err
+
+
+def test_cli_sync_passes_logger_to_clients_and_catches_garmin_api_error(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from garmin_sheet_updater.garmin_client import GarminApiError
+
+    seen_auth_loggers: list[Any] = []
+    seen_withings_loggers: list[Any] = []
+
+    class FakeGarmin:
+        def get_daily_sleep_summaries(self, start: date, end: date) -> Any:
+            raise GarminApiError("Garmin Personal API get_daily_sleep_summaries failed: HTTP 504")
+
+        def close(self) -> None:
+            return None
+
+    class FakeWithings:
+        def __init__(self, config: Any, *, logger: Any = None) -> None:
+            seen_withings_loggers.append(logger)
+
+        def close(self) -> None:
+            return None
+
+    def _fake_auth(
+        _config: Any,
+        *,
+        force_refresh: bool = False,
+        logger: Any = None,
+    ) -> FakeGarmin:
+        seen_auth_loggers.append(logger)
+        return FakeGarmin()
+
+    monkeypatch.setattr("garmin_sheet_updater.cli.authenticate", _fake_auth)
+    monkeypatch.setattr("garmin_sheet_updater.cli.WithingsClient", FakeWithings)
+
+    exit_code = main(["sync", "--days", "1", "--no-log-file", "--sheet-id", "sheet-xyz"])
+    assert exit_code == 1
+    assert len(seen_auth_loggers) == 1
+    assert seen_auth_loggers[0] is not None
+    assert len(seen_withings_loggers) == 1
+    assert seen_withings_loggers[0] is not None
+    assert "Sync failed: Garmin Personal API get_daily_sleep_summaries failed" in (
+        capsys.readouterr().err
+    )

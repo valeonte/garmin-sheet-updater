@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import sys
 from collections.abc import Callable, Sequence
 from datetime import date, timedelta
@@ -24,7 +25,7 @@ from garmin_sheet_updater.explorer import (
     select_probes,
 )
 from garmin_sheet_updater.garmin_client import (
-    GarminAuthError,
+    GarminApiError,
     authenticate,
     list_available_api_methods,
 )
@@ -440,6 +441,7 @@ def _pull_metrics(
     *,
     start_date: date,
     end_date: date,
+    logger: logging.Logger | None = None,
 ) -> list[DailyHealthMetrics]:
     garmin_client: Any | None = None
     withings_client: Any | None = None
@@ -450,11 +452,18 @@ def _pull_metrics(
                 env_file=args.env_file,
                 api_key_file=args.api_key_file,
             )
-            garmin_client = authenticate(garmin_config, force_refresh=args.force_refresh_token)
+            auth_kwargs: dict[str, Any] = {"force_refresh": args.force_refresh_token}
+            if logger is not None:
+                auth_kwargs["logger"] = logger
+            garmin_client = authenticate(garmin_config, **auth_kwargs)
 
         if args.source in ("all", "withings"):
             withings_config = load_withings_config(env_file=args.env_file)
-            withings_client = WithingsClient(withings_config)
+            withings_client = (
+                WithingsClient(withings_config, logger=logger)
+                if logger is not None
+                else WithingsClient(withings_config)
+            )
             if args.force_refresh_token:
                 withings_client.ensure_access_token(force_refresh=True)
 
@@ -463,6 +472,7 @@ def _pull_metrics(
             end_date=end_date,
             garmin_client=garmin_client,
             withings_client=withings_client,
+            logger=logger,
         )
     finally:
         for client in (garmin_client, withings_client):
@@ -524,7 +534,7 @@ def _cmd_sync(args: argparse.Namespace) -> int:
                 f", log_file={log_file}" if log_file is not None else "",
             )
 
-            rows = _pull_metrics(args, start_date=start_date, end_date=end_date)
+            rows = _pull_metrics(args, start_date=start_date, end_date=end_date, logger=logger)
             logger.info("Fetched %d daily metric row(s) from source=%s.", len(rows), args.source)
 
             sync_metrics_to_sheets(
@@ -534,7 +544,7 @@ def _cmd_sync(args: argparse.Namespace) -> int:
                 logger=logger,
             )
             return 0
-        except (GarminAuthError, WithingsApiError, SheetsSyncError, ValueError) as exc:
+        except (GarminApiError, WithingsApiError, SheetsSyncError, ValueError) as exc:
             logger.error("Sync failed: %s", exc)
             return 1
 
@@ -556,7 +566,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "sync":
             return _cmd_sync(args)
         return _cmd_explore(args)
-    except (GarminAuthError, WithingsApiError, SheetsSyncError, ValueError) as exc:
+    except (GarminApiError, WithingsApiError, SheetsSyncError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
